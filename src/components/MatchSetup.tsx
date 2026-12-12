@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createEmptyPlayer, db } from '../db/database';
 import {
   buildBalancedPlayingXI,
-  playEntireMatch,
   playFirstInnings,
+  simulateCurrentDay,
+  simulateFullMatch,
   startQuickMatch,
 } from '../engine/matchEngine';
 import type { FixtureLineupOverrides } from '../engine/tournamentEngine';
@@ -75,9 +76,7 @@ export function MatchSetup({
     fixtureContext?.teamBId ?? teams[1]?.id ?? teams[0]?.id ?? ''
   );
 
-  // Toggle for showing previous match performances inline across the entire Playing XI & bench
   const [showAllMatchForm, setShowAllMatchForm] = useState<boolean>(false);
-  // Individual bench player form preview ID
   const [inspectedBenchPlayerId, setInspectedBenchPlayerId] = useState<string | null>(null);
 
   const [tossSummary, setTossSummary] = useState<string | null>(null);
@@ -130,8 +129,24 @@ export function MatchSetup({
   const isTeamBIpl =
     teamBObj?.category === 'IPL' || teamBId.startsWith('ipl_');
 
-  const squadA = players.filter((p) => p.teamId === teamAId);
-  const squadB = players.filter((p) => p.teamId === teamBId);
+  // Format-filtered squads for International teams (falling back to full roster if <11 tagged)
+  const squadA = useMemo(() => {
+    const all = players.filter((p) => p.teamId === teamAId);
+    if (isTeamAIpl) return all;
+    const fmtFiltered = all.filter(
+      (p) => !p.formats || p.formats.includes(format)
+    );
+    return fmtFiltered.length >= 11 ? fmtFiltered : all;
+  }, [players, teamAId, isTeamAIpl, format]);
+
+  const squadB = useMemo(() => {
+    const all = players.filter((p) => p.teamId === teamBId);
+    if (isTeamBIpl) return all;
+    const fmtFiltered = all.filter(
+      (p) => !p.formats || p.formats.includes(format)
+    );
+    return fmtFiltered.length >= 11 ? fmtFiltered : all;
+  }, [players, teamBId, isTeamBIpl, format]);
 
   const playerFormMap = useMemo(() => {
     const map = new Map<string, PlayerMatchPerformance[]>();
@@ -206,7 +221,7 @@ export function MatchSetup({
     setKeeperA(wk);
     setSelectedActionPlayerA(null);
     setSwapSourceA(null);
-  }, [teamAId, players.length]);
+  }, [teamAId, format, players.length]);
 
   useEffect(() => {
     if (skipNextResetRef.current) {
@@ -224,7 +239,7 @@ export function MatchSetup({
     setKeeperB(wk);
     setSelectedActionPlayerB(null);
     setSwapSourceB(null);
-  }, [teamBId, players.length]);
+  }, [teamBId, format, players.length]);
 
   const swapBothSidesPreservingXIs = () => {
     skipNextResetRef.current = true;
@@ -442,6 +457,18 @@ export function MatchSetup({
     onMatchStarted(matchId);
   };
 
+  const handleSimDay1 = async () => {
+    if (!valid || simActionLabel) return;
+    setSimActionLabel('Simulating Day 1...');
+    try {
+      const matchId = await createConfiguredCustomMatch();
+      await simulateCurrentDay(matchId);
+      onMatchStarted(matchId);
+    } finally {
+      setSimActionLabel(null);
+    }
+  };
+
   const handleSimFirstInnings = async () => {
     if (!valid || simActionLabel) return;
     setSimActionLabel('Simulating 1st Innings...');
@@ -460,14 +487,14 @@ export function MatchSetup({
 
   const handleSimEntireMatch = async () => {
     if (!valid || simActionLabel) return;
-    setSimActionLabel('Simulating Entire Match...');
+    setSimActionLabel('Simulating Full Match...');
     try {
       if (fixtureContext) {
         await fixtureContext.onQuickSimWithXI(buildOverridesPayload());
         return;
       }
       const matchId = await createConfiguredCustomMatch();
-      await playEntireMatch(matchId);
+      await simulateFullMatch(matchId);
       onMatchStarted(matchId);
     } finally {
       setSimActionLabel(null);
@@ -759,11 +786,9 @@ export function MatchSetup({
                     </button>
                   </div>
 
-                  {/* Shown inline across the whole XI only when the global toggle is ON */}
                   {showAllMatchForm && renderPlayerFormBadges(id, true)}
                 </div>
 
-                {/* Expanded Action Drawer when clicking an individual player card */}
                 {isActionOpen && !swapSourceId && (
                   <div className="px-3 py-2.5 bg-slate-900 border-t border-slate-800 space-y-2.5">
                     <div className="flex flex-wrap gap-1.5">
@@ -822,7 +847,6 @@ export function MatchSetup({
                       )}
                     </div>
 
-                    {/* Individual Player Previous Match Performances inside the clicked drawer */}
                     {isFixtureMode && (
                       <div className="pt-2 border-t border-slate-800/80 space-y-1">
                         <div className="text-[10px] uppercase tracking-wider text-purple-300 font-bold">
@@ -977,7 +1001,6 @@ export function MatchSetup({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Toggleable Button for Showing / Hiding Previous Match Performances in Playing XI */}
           {isFixtureMode && hasAnyPreviousMatches && (
             <button
               type="button"
@@ -1205,6 +1228,16 @@ export function MatchSetup({
             : 'Custom XIs, opening bowlers (⚾1/⚾2), and keepers locked.'}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {format === 'TEST' && !isFixtureMode && (
+            <button
+              type="button"
+              disabled={!valid || Boolean(simActionLabel)}
+              onClick={handleSimDay1}
+              className="px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white font-bold text-xs sm:text-sm cursor-pointer"
+            >
+              📅 Sim Day 1
+            </button>
+          )}
           <button
             type="button"
             disabled={!valid || Boolean(simActionLabel)}
@@ -1219,7 +1252,7 @@ export function MatchSetup({
             onClick={handleSimEntireMatch}
             className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-bold text-xs sm:text-sm cursor-pointer"
           >
-            ⚡ Sim Entire Match
+            ⚡ Sim Full Match
           </button>
           <button
             type="button"

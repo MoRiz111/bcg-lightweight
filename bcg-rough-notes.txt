@@ -1,20 +1,45 @@
 To Do :
+- in manage squads stats, stats are shown only for international in different format,
+  not for t20 franchise leagues, there should be a clubbed stat for t20 franchise leagues,
+  (currently only IPL is present, in future, maybe we can add big-bash). This should be 
+  shown only when we are seeing the international squad's stats. But, when viewing the 
+  stats of IPL, or BBL teams, for stats only the IPL/BBL stats need to be shown respectively.
+  I think since the newest BBL league has started, you can add that tournament too with
+  the latest avaialbe squads.
+
 - during tournaments/billateral series, while picking the playing 11, get the playing 11
   selected for the last match. Don't always give the default playing 11.
-- check if UDRS is there or not
 - run out frequency is way higher , need to reduce that
 - in live match ball update, announce the 50/100 for batter and 3W/5W for bowler
 - last over live match over is not displayed as it immedialtey moves to the next innings/ 
   or final scorecard in case of 2nd inings win, so even if the overs get completed / all out/ win,
   still show the last over live match display
-- delete a series/tournament/match
-- overall stats are not syncing - eg.abishek sharma's IPL and billateral series stats are not syncing
-
-
-- update the proper readme as a guide for the entire game
-- have custom UI changeable between the present one/ EA 2007/ for IPL (have IPL UI)
+- delete a series/tournament/match (in case it was accidentally created)
+- overall stats are not syncing - eg.abishek sharma's IPL and billateral series stats are not syncing.
+  They should be unifomr thorughout the application, like for eg.I have played a test match with 
+  Travis Head, the stats are updated, when I view the stats in 'australia's squads' page, but when I go the
+  SRH's squads page, and individually view Travis Head's stats, the stats for test match remain 0, why is 
+  that, please make it uniform thorugh out the application. Design the schema accordingly, so that every
+  player maintains the same record in DB. (i.e.) If there is Travid Head, then any type of match invovling
+  Travis Head, should be updated in that record.
+- update the proper readme as a guide for the entire game, in readme also have the installation, and set up,
+  and also the application running command like 'npm run dev'. And whenver we are implementing a new feature,
+  update its working in the readme file
+- have custom UI changeable between the present one/ EA 2007/(toggleable in the home page), and  for IPL have IPL UI
 - add WTC tournament (with the latest cycle)
 
+
+Rough : 
+- In 4th, while presenting a default playing XI, always inlcude that team's C, VC, and WK
+
+
+Commit 7 :
+Phase 1 :
+- have dynamic calculations for no. of overs in a day in test match
+- notify the end of the day
+- have simulation for 1 day
+- implemented the DRS properly
+- manage squads tab added, and home page changed
 
 Commit 6 :
 Phase 1 :

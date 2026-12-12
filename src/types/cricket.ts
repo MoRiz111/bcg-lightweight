@@ -22,6 +22,25 @@ export type BowlingStyle =
   | 'SLA'
   | 'LWS';
 
+export type DrsReason =
+  | 'LBW'
+  | 'CAUGHT_BEHIND'
+  | 'LEG_BYE_LBW'
+  | 'WIDE_EDGE';
+
+export type DrsVerdict = 'OVERTURNED' | 'UMPIRES_CALL' | 'STRUCK_DOWN';
+
+export interface DrsReviewEvent {
+  reviewingTeamId: string;
+  reviewingTeamShortName?: string;
+  reviewingSide: 'BATTING' | 'BOWLING';
+  reason: DrsReason;
+  verdict: DrsVerdict;
+  reviewRetained: boolean;
+  reviewsRemainingAfter: number;
+  summaryText: string;
+}
+
 export interface PlayerBattingStats {
   runs: number;
   balls: number;
@@ -43,6 +62,12 @@ export interface PlayerBowlingStats {
   wickets: number;
 }
 
+export interface FormatCareerStats {
+  matches: number;
+  batting: PlayerBattingStats;
+  bowling: PlayerBowlingStats;
+}
+
 export interface Player {
   id: string;
   teamId: string;
@@ -53,6 +78,8 @@ export interface Player {
   isViceCaptain?: boolean;
   isWicketkeeper?: boolean;
   isOverseas?: boolean;
+  formats?: MatchFormat[];
+  formatStats?: Partial<Record<MatchFormat, FormatCareerStats>>;
   batting: PlayerBattingStats;
   bowling: PlayerBowlingStats;
 }
@@ -114,13 +141,15 @@ export interface Innings {
   ballsInCurrentOver: number;
   target?: number;
   extras: Extras;
-  drsRemaining: number;
+  battingDrsRemaining: number;
+  bowlingDrsRemaining: number;
   battingCard: Record<string, BatterInningsCard>;
   bowlingCard: Record<string, BowlerInningsCard>;
   battingOrder: string[];
   bowlingOrder: string[];
   activeWicketkeeperId: string;
   standInReturnKeeperId?: string;
+  isDeclared?: boolean;
 }
 
 export interface BallEvent {
@@ -138,6 +167,7 @@ export interface BallEvent {
   dismissalType?: DismissalType;
   fielderId?: string;
   isFreeHit: boolean;
+  drsReview?: DrsReviewEvent;
   drsOverturned?: boolean;
   commentary: string;
   timestamp: number;
@@ -158,6 +188,19 @@ export interface MatchState {
   isSuperOver: boolean;
   superOverCount: number;
   lastBallOutcome: string;
+  lastDrsEvent?: DrsReviewEvent | null;
+
+  // Test Match 5-Day & Dynamic Over-Rate Tracking
+  currentDay?: number;
+  dayOversBowled?: number;
+  dayOversTarget?: number;
+  dayBaseOversTarget?: number;
+  totalMatchOvers?: number;
+  dayPaceBalls?: number;
+  daySpinBalls?: number;
+  dayDelayOvers?: number;
+  dayAppliedPaceAdjust?: number;
+  stumpsNotification?: string | null;
 }
 
 export interface Match {
@@ -190,6 +233,7 @@ export interface PointsTableEntry {
   wins: number;
   losses: number;
   ties: number;
+  draws?: number;
   points: number;
   runsScored: number;
   oversFaced: number;
@@ -200,6 +244,7 @@ export interface PointsTableEntry {
 
 export type TournamentStage =
   | 'GROUP'
+  | 'BILATERAL'
   | 'SEMI_FINAL'
   | 'QUALIFIER_1'
   | 'ELIMINATOR'
@@ -222,12 +267,13 @@ export interface TournamentFixture {
 export interface Tournament {
   id: string;
   name: string;
-  formatType: 'IPL' | 'ODI_WC_2023' | 'T20_WC_2026' | 'CUSTOM';
+  formatType: 'IPL' | 'ODI_WC_2023' | 'T20_WC_2026' | 'BILATERAL' | 'CUSTOM';
   matchFormat: MatchFormat;
   teamIds: string[];
   fixtures: TournamentFixture[];
   pointsTable: PointsTableEntry[];
   championTeamId?: string;
+  seriesResultText?: string;
   status: 'ACTIVE' | 'COMPLETED';
   createdAt: number;
 }

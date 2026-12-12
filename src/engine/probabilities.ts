@@ -1,6 +1,12 @@
-import type { DismissalType, ExtrasType, MatchFormat } from '../types/cricket';
+import type {
+  DismissalType,
+  DrsReason,
+  DrsVerdict,
+  ExtrasType,
+  MatchFormat,
+} from '../types/cricket';
 
-export interface RawBallOutcome {
+export interface DeliveryOutcome {
   runs: number;
   extrasType: ExtrasType;
   extraRuns: number;
@@ -8,71 +14,220 @@ export interface RawBallOutcome {
   dismissalType?: DismissalType;
 }
 
-// T20 Pool: Exactly 120 elements (8 Wickets, 4 Triples, 15 Fours, 8 Sixes)
-const T20_POOL: RawBallOutcome[] = [
-  ...Array(26).fill({ runs: 0, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(41).fill({ runs: 1, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(12).fill({ runs: 2, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(4).fill({ runs: 3, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(15).fill({ runs: 4, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(8).fill({ runs: 6, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(4).fill({ runs: 0, extrasType: 'WIDE', extraRuns: 1, isWicket: false }),
-  ...Array(1).fill({ runs: 0, extrasType: 'NO_BALL', extraRuns: 1, isWicket: false }),
-  ...Array(1).fill({ runs: 0, extrasType: 'LEG_BYE', extraRuns: 1, isWicket: false }),
-  ...Array(8).fill({ runs: 0, extrasType: null, extraRuns: 0, isWicket: true }),
-];
-
-// ODI Pool: Exactly 120 elements (6 Wickets, 2 Triples, 11 Fours, 3 Sixes)
-const ODI_POOL: RawBallOutcome[] = [
-  ...Array(42).fill({ runs: 0, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(41).fill({ runs: 1, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(11).fill({ runs: 2, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(2).fill({ runs: 3, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(11).fill({ runs: 4, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(3).fill({ runs: 6, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(2).fill({ runs: 0, extrasType: 'WIDE', extraRuns: 1, isWicket: false }),
-  ...Array(1).fill({ runs: 0, extrasType: 'NO_BALL', extraRuns: 1, isWicket: false }),
-  ...Array(1).fill({ runs: 0, extrasType: 'LEG_BYE', extraRuns: 1, isWicket: false }),
-  ...Array(6).fill({ runs: 0, extrasType: null, extraRuns: 0, isWicket: true }),
-];
-
-// Test Pool: Exactly 200 elements (4 Wickets, 2 Triples, 10 Fours, 2 Sixes)
-const TEST_POOL: RawBallOutcome[] = [
-  ...Array(124).fill({ runs: 0, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(44).fill({ runs: 1, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(12).fill({ runs: 2, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(2).fill({ runs: 3, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(10).fill({ runs: 4, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(2).fill({ runs: 6, extrasType: null, extraRuns: 0, isWicket: false }),
-  ...Array(1).fill({ runs: 0, extrasType: 'BYE', extraRuns: 1, isWicket: false }),
-  ...Array(1).fill({ runs: 0, extrasType: 'NO_BALL', extraRuns: 1, isWicket: false }),
-  ...Array(4).fill({ runs: 0, extrasType: null, extraRuns: 0, isWicket: true }),
-];
-
-const DISMISSALS: DismissalType[] = [
-  'CAUGHT',
-  'CAUGHT',
-  'BOWLED',
-  'LBW',
-  'RUN_OUT',
-  'STUMPED',
-  'HIT_WICKET',
-];
-
-export function rollBallOutcome(format: MatchFormat): RawBallOutcome {
-  const pool =
-    format === 'T20' ? T20_POOL : format === 'ODI' ? ODI_POOL : TEST_POOL;
-  const picked = { ...pool[Math.floor(Math.random() * pool.length)] };
-
-  if (picked.isWicket) {
-    picked.dismissalType =
-      DISMISSALS[Math.floor(Math.random() * DISMISSALS.length)];
-  }
-  return picked;
+interface WeightedOutcome {
+  weight: number;
+  outcome: DeliveryOutcome;
 }
 
-// ~25% chance a reviewable wicket (LBW/CAUGHT) is overturned if DRS is triggered
-export function rollDrsOverturn(dismissal?: DismissalType): boolean {
-  if (dismissal !== 'LBW' && dismissal !== 'CAUGHT') return false;
-  return Math.random() < 0.25;
+const T20_OUTCOMES: WeightedOutcome[] = [
+  { weight: 32, outcome: { runs: 0, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 35, outcome: { runs: 1, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 8, outcome: { runs: 2, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 1, outcome: { runs: 3, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 11, outcome: { runs: 4, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 4.5, outcome: { runs: 6, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 2.5, outcome: { runs: 0, extrasType: 'WIDE', extraRuns: 1, isWicket: false } },
+  { weight: 0.7, outcome: { runs: 0, extrasType: 'NO_BALL', extraRuns: 1, isWicket: false } },
+  { weight: 0.5, outcome: { runs: 0, extrasType: 'BYE', extraRuns: 1, isWicket: false } },
+  { weight: 0.8, outcome: { runs: 0, extrasType: 'LEG_BYE', extraRuns: 1, isWicket: false } },
+  { weight: 4.0, outcome: { runs: 0, extrasType: null, extraRuns: 0, isWicket: true } },
+];
+
+const ODI_OUTCOMES: WeightedOutcome[] = [
+  { weight: 44, outcome: { runs: 0, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 33, outcome: { runs: 1, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 7, outcome: { runs: 2, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 1, outcome: { runs: 3, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 8.5, outcome: { runs: 4, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 1.8, outcome: { runs: 6, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 1.5, outcome: { runs: 0, extrasType: 'WIDE', extraRuns: 1, isWicket: false } },
+  { weight: 0.4, outcome: { runs: 0, extrasType: 'NO_BALL', extraRuns: 1, isWicket: false } },
+  { weight: 0.3, outcome: { runs: 0, extrasType: 'BYE', extraRuns: 1, isWicket: false } },
+  { weight: 0.5, outcome: { runs: 0, extrasType: 'LEG_BYE', extraRuns: 1, isWicket: false } },
+  { weight: 2.0, outcome: { runs: 0, extrasType: null, extraRuns: 0, isWicket: true } },
+];
+
+const TEST_OUTCOMES: WeightedOutcome[] = [
+  { weight: 64, outcome: { runs: 0, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 20, outcome: { runs: 1, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 4.5, outcome: { runs: 2, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 1.0, outcome: { runs: 3, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 6.5, outcome: { runs: 4, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 0.4, outcome: { runs: 6, extrasType: null, extraRuns: 0, isWicket: false } },
+  { weight: 0.5, outcome: { runs: 0, extrasType: 'WIDE', extraRuns: 1, isWicket: false } },
+  { weight: 0.4, outcome: { runs: 0, extrasType: 'NO_BALL', extraRuns: 1, isWicket: false } },
+  { weight: 0.4, outcome: { runs: 0, extrasType: 'BYE', extraRuns: 1, isWicket: false } },
+  { weight: 0.5, outcome: { runs: 0, extrasType: 'LEG_BYE', extraRuns: 1, isWicket: false } },
+  { weight: 1.8, outcome: { runs: 0, extrasType: null, extraRuns: 0, isWicket: true } },
+];
+
+const DISMISSAL_WEIGHTS: { type: DismissalType; weight: number }[] = [
+  { type: 'CAUGHT', weight: 56 },
+  { type: 'BOWLED', weight: 20 },
+  { type: 'LBW', weight: 14 },
+  { type: 'RUN_OUT', weight: 6 },
+  { type: 'STUMPED', weight: 3 },
+  { type: 'HIT_WICKET', weight: 1 },
+];
+
+function pickWeighted<T>(items: { weight: number; value: T }[]): T {
+  const total = items.reduce((acc, item) => acc + item.weight, 0);
+  let r = Math.random() * total;
+  for (const item of items) {
+    r -= item.weight;
+    if (r <= 0) return item.value;
+  }
+  return items[items.length - 1].value;
+}
+
+export function rollBallOutcome(format: MatchFormat): DeliveryOutcome {
+  const table =
+    format === 'T20'
+      ? T20_OUTCOMES
+      : format === 'ODI'
+      ? ODI_OUTCOMES
+      : TEST_OUTCOMES;
+
+  const chosen = pickWeighted(
+    table.map((row) => ({ weight: row.weight, value: row.outcome }))
+  );
+
+  if (!chosen.isWicket) return { ...chosen };
+
+  const dismissalType = pickWeighted(
+    DISMISSAL_WEIGHTS.map((d) => ({ weight: d.weight, value: d.type }))
+  );
+
+  return {
+    ...chosen,
+    dismissalType,
+  };
+}
+
+export interface DrsTriggerCheck {
+  triggered: boolean;
+  side?: 'BATTING' | 'BOWLING';
+  reason?: DrsReason;
+}
+
+/**
+ * Evaluates whether the Batting or Bowling team triggers a DRS review on a delivery.
+ * - Batting Team (Out given, battingDrsRemaining > 0):
+ *     - LBW: 30%
+ *     - Caught Behind (Caught by active wicketkeeper): 30%
+ * - Bowling Team (Not Out given, bowlingDrsRemaining > 0):
+ *     - Leg Bye: 20% (LBW)
+ *     - Dot Ball (0 runs, no extras): 2% LBW, 2% Caught Behind
+ *     - Wide Ball: 5% Caught Behind (edge to keeper)
+ */
+export function evaluateDrsTrigger(params: {
+  isWicket: boolean;
+  effectiveDismissal?: DismissalType;
+  isKeeperCatch: boolean;
+  extrasType: ExtrasType;
+  runs: number;
+  isFreeHit: boolean;
+  battingDrsRemaining: number;
+  bowlingDrsRemaining: number;
+}): DrsTriggerCheck {
+  const {
+    isWicket,
+    effectiveDismissal,
+    isKeeperCatch,
+    extrasType,
+    runs,
+    isFreeHit,
+    battingDrsRemaining,
+    bowlingDrsRemaining,
+  } = params;
+
+  // Never trigger DRS on Free Hit deliveries (where only Run Out is legal)
+  if (isFreeHit) {
+    return { triggered: false };
+  }
+
+  // A. Batting Team Reviews (challenging an "Out" decision)
+  if (isWicket) {
+    if (battingDrsRemaining <= 0) return { triggered: false };
+
+    if (effectiveDismissal === 'LBW') {
+      if (Math.random() < 0.3) {
+        return { triggered: true, side: 'BATTING', reason: 'LBW' };
+      }
+      return { triggered: false };
+    }
+
+    if (effectiveDismissal === 'CAUGHT' && isKeeperCatch) {
+      if (Math.random() < 0.3) {
+        return { triggered: true, side: 'BATTING', reason: 'CAUGHT_BEHIND' };
+      }
+      return { triggered: false };
+    }
+
+    return { triggered: false };
+  }
+
+  // B. Bowling Team Reviews (challenging a "Not Out" decision)
+  if (bowlingDrsRemaining <= 0) return { triggered: false };
+
+  if (extrasType === 'LEG_BYE') {
+    if (Math.random() < 0.2) {
+      return { triggered: true, side: 'BOWLING', reason: 'LEG_BYE_LBW' };
+    }
+    return { triggered: false };
+  }
+
+  if (extrasType === 'WIDE') {
+    if (Math.random() < 0.05) {
+      return { triggered: true, side: 'BOWLING', reason: 'WIDE_EDGE' };
+    }
+    return { triggered: false };
+  }
+
+  if (extrasType === null && runs === 0) {
+    const roll = Math.random();
+    if (roll < 0.02) {
+      return { triggered: true, side: 'BOWLING', reason: 'LBW' };
+    }
+    if (roll < 0.04) {
+      return { triggered: true, side: 'BOWLING', reason: 'CAUGHT_BEHIND' };
+    }
+  }
+
+  return { triggered: false };
+}
+
+/**
+ * Third Umpire Verdict Resolution:
+ * - 25% OVERTURNED (original decision reversed, review retained)
+ * - 20% UMPIRES_CALL (original decision stands, review retained)
+ * - 55% STRUCK_DOWN (original decision stands, reviewing team loses 1 review)
+ */
+export function resolveDrsReview(): DrsVerdict {
+  const r = Math.random();
+  if (r < 0.25) return 'OVERTURNED';
+  if (r < 0.45) return 'UMPIRES_CALL';
+  return 'STRUCK_DOWN';
+}
+
+/**
+ * Dynamically rolls the scheduled daily overs for a Test match day.
+ */
+export function rollDynamicTestDailyOvers(): {
+  overs: number;
+  note: string;
+} {
+  const base = 90;
+  const tempoDrift = -4.0 + Math.random() * 7.5;
+  const hasWeatherDelay = Math.random() < 0.15;
+  const weatherLoss = hasWeatherDelay ? 6 + Math.random() * 22 : 0;
+
+  const raw = base + tempoDrift - weatherLoss;
+  const clamped = Math.max(45, Math.min(96, Math.round(raw)));
+
+  const note = hasWeatherDelay
+    ? `Weather/light delay trimmed ~${Math.round(weatherLoss)} overs (${clamped} overs scheduled)`
+    : `${clamped} overs scheduled`;
+
+  return { overs: clamped, note };
 }

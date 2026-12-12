@@ -1,14 +1,24 @@
-import { db } from '../db/database';
+import { accumulateMatchIntoPlayerStats, db } from '../db/database';
 import type {
   BallEvent,
   BatterInningsCard,
   BowlerInningsCard,
+  DismissalType,
+  DrsReason,
+  DrsReviewEvent,
+  ExtrasType,
   Innings,
   Match,
   MatchFormat,
+  MatchState,
   Player,
 } from '../types/cricket';
-import { rollBallOutcome, rollDrsOverturn } from './probabilities';
+import {
+  evaluateDrsTrigger,
+  resolveDrsReview,
+  rollBallOutcome,
+  rollDynamicTestDailyOvers,
+} from './probabilities';
 
 function getSquadIndex(playerId: string): number {
   const match = playerId.match(/_(\d+)$/);
@@ -131,7 +141,8 @@ function buildInnings(
   bowlingXI: Player[],
   activeWicketkeeperId: string,
   format: MatchFormat,
-  target?: number
+  target?: number,
+  isSuperOver = false
 ): Innings {
   const uniqueBatXI = Array.from(
     new Map(battingXI.map((p) => [p.id, p])).values()
@@ -167,6 +178,8 @@ function buildInnings(
     };
   });
 
+  const initialDrsQuota = isSuperOver ? 1 : format === 'TEST' ? 3 : 2;
+
   return {
     inningsNumber,
     battingTeamId,
@@ -177,7 +190,8 @@ function buildInnings(
     ballsInCurrentOver: 0,
     target,
     extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0, total: 0 },
-    drsRemaining: format === 'TEST' ? 3 : 2,
+    battingDrsRemaining: initialDrsQuota,
+    bowlingDrsRemaining: initialDrsQuota,
     battingCard,
     bowlingCard,
     battingOrder: uniqueBatXI.map((p) => p.id),
@@ -186,10 +200,47 @@ function buildInnings(
   };
 }
 
-// Organic, realistic bowler rotation:
-// - Keeps opening pair together for Overs 1 & 2
-// - Continues active spell ~65% of the time (creating varied 1, 2, or 3-over spells instead of rigid 2-over blocks)
-// - Otherwise rotates using weighted randomness across BOWLERs & ALL_ROUNDERs so over splits vary naturally (e.g. 4,4,4,3,3,2 or 4,4,3,3,3,2,1)
+function formatDrsReasonLabel(reason: DrsReason): string {
+  switch (reason) {
+    case 'LBW':
+      return 'LBW';
+    case 'CAUGHT_BEHIND':
+      return 'Caught Behind';
+    case 'LEG_BYE_LBW':
+      return 'Leg Bye LBW';
+    case 'WIDE_EDGE':
+      return 'Wide Edge';
+  }
+}
+
+function recalculateTestDayTarget(state: MatchState): void {
+  const baseTarget = state.dayBaseOversTarget ?? 90;
+  const delayDeduction = Math.floor(state.dayDelayOvers ?? 0);
+
+  const paceBalls = state.dayPaceBalls ?? 0;
+  const spinBalls = state.daySpinBalls ?? 0;
+  const totalDayBalls = paceBalls + spinBalls;
+
+  let paceAdjustment = 0;
+  if (totalDayBalls >= 30) {
+    const paceRatio = paceBalls / totalDayBalls;
+    const spinRatio = spinBalls / totalDayBalls;
+
+    if (paceRatio > 0.65) {
+      const severity = Math.min(1, (paceRatio - 0.65) / 0.35);
+      paceAdjustment = -Math.max(1, Math.round(1 + severity * 3));
+    } else if (spinRatio > 0.55) {
+      const bonus = Math.min(1, (spinRatio - 0.55) / 0.45);
+      paceAdjustment = Math.max(1, Math.round(1 + bonus));
+    }
+  }
+
+  state.dayAppliedPaceAdjust = paceAdjustment;
+  const rawEffective = baseTarget - delayDeduction + paceAdjustment;
+  const minFloor = Math.max(40, state.dayOversBowled ?? 0);
+  state.dayOversTarget = Math.max(minFloor, Math.min(98, rawEffective));
+}
+
 export async function getNextSpellBowler(
   match: Match,
   justFinishedBowlerId: string,
@@ -218,7 +269,6 @@ export async function getNextSpellBowler(
     return Math.floor(card.ballsBowled / 6) < maxOvers;
   };
 
-  // Over 2 always starts with the designated 2nd opening bowler if eligible
   if (match.state.currentOver === 1 && isEligible(openingPair?.[1])) {
     return openingPair[1];
   }
@@ -239,29 +289,25 @@ export async function getNextSpellBowler(
 
   const pool = primaryPool.length > 0 ? primaryPool : eligibleCards;
 
-  // Continue the other-end spell partner ~65% of the time (creates varied 1-, 2-, and 3-over spells)
+  const continueProb = match.format === 'TEST' ? 0.72 : 0.65;
   if (
     isEligible(otherEndBowlerId) &&
     pool.some((b) => b.playerId === otherEndBowlerId) &&
-    Math.random() < 0.65
+    Math.random() < continueProb
   ) {
     return otherEndBowlerId;
   }
 
-  // Weighted random pick across eligible bowlers & all-rounders
   const weighted = pool.map((b) => {
     const profile = playerMap.get(b.playerId);
     const oversBowled = Math.floor(b.ballsBowled / 6);
 
-    // Pure bowlers get higher base weight than all-rounders
     let weight = profile?.role === 'BOWLER' ? 3.2 : 1.5;
 
-    // Slight boost for bowlers with wickets or fresh spells, plus random variance
     if (b.wickets > 0) weight += b.wickets * 0.6;
     if (oversBowled === 0) weight += 0.9;
     if (oversBowled >= maxOvers - 1) weight *= 0.85;
 
-    // Random multiplier so over distribution varies naturally every innings
     weight *= 0.5 + Math.random() * 1.25;
 
     return { playerId: b.playerId, weight };
@@ -358,42 +404,18 @@ export async function adjustBattingOrder(
   await db.matches.put(match);
 }
 
+export async function dismissStumpsNotification(matchId: string): Promise<void> {
+  const match = await db.matches.get(matchId);
+  if (!match || !match.state.stumpsNotification) return;
+  match.state.stumpsNotification = null;
+  await db.matches.put(match);
+}
+
 async function syncCareerStats(match: Match): Promise<void> {
   const allPlayers = await db.players.toArray();
   const playerMap = new Map(allPlayers.map((p) => [p.id, structuredClone(p)]));
 
-  for (const innings of match.inningsList) {
-    Object.values(innings.battingCard).forEach((card, idx) => {
-      const player = playerMap.get(card.playerId);
-      const didBat =
-        card.balls > 0 || card.isOut || idx <= innings.wickets + 1;
-      if (!player || !didBat) return;
-
-      player.batting.runs += card.runs;
-      player.batting.balls += card.balls;
-      player.batting.fours += card.fours;
-      player.batting.sixes += card.sixes;
-      if (!card.isOut) player.batting.notOuts += 1;
-      if (card.runs > player.batting.highest) player.batting.highest = card.runs;
-      if (card.runs >= 200) player.batting.twoHundreds += 1;
-      else if (card.runs >= 100) player.batting.hundreds += 1;
-      else if (card.runs >= 50) player.batting.fifties += 1;
-      else if (card.runs >= 30) player.batting.thirties += 1;
-    });
-
-    Object.values(innings.bowlingCard).forEach((card) => {
-      const player = playerMap.get(card.playerId);
-      if (!player || card.ballsBowled === 0) return;
-
-      player.bowling.ballsBowled += card.ballsBowled;
-      player.bowling.overs =
-        Math.floor(player.bowling.ballsBowled / 6) +
-        (player.bowling.ballsBowled % 6) / 10;
-      player.bowling.runsConceded += card.runsConceded;
-      player.bowling.maidens += card.maidens;
-      player.bowling.wickets += card.wickets;
-    });
-  }
+  accumulateMatchIntoPlayerStats(playerMap, match);
 
   await db.players.bulkPut(Array.from(playerMap.values()));
 }
@@ -432,6 +454,16 @@ export async function startQuickMatch(
   const isTeamBIpl =
     teamBObj?.category === 'IPL' || teamBId.startsWith('ipl_');
 
+  const formatPoolA = isTeamAIpl
+    ? allA
+    : allA.filter((p) => !p.formats || p.formats.includes(format));
+  const formatPoolB = isTeamBIpl
+    ? allB
+    : allB.filter((p) => !p.formats || p.formats.includes(format));
+
+  const eligibleA = formatPoolA.length >= 11 ? formatPoolA : allA;
+  const eligibleB = formatPoolB.length >= 11 ? formatPoolB : allB;
+
   const resolvedManualA =
     options?.playingXIA && options.playingXIA.length === 11
       ? options.playingXIA
@@ -449,29 +481,42 @@ export async function startQuickMatch(
   const teamAPlayers =
     resolvedManualA.length === 11
       ? resolvedManualA
-      : buildBalancedPlayingXI(allA, isTeamAIpl);
+      : buildBalancedPlayingXI(eligibleA, isTeamAIpl);
 
   const teamBPlayers =
     resolvedManualB.length === 11
       ? resolvedManualB
-      : buildBalancedPlayingXI(allB, isTeamBIpl);
+      : buildBalancedPlayingXI(eligibleB, isTeamBIpl);
 
   const openingBowlersA =
     options?.openingBowlersA ?? getDefaultOpeningPair(teamAPlayers);
   const openingBowlersB =
     options?.openingBowlersB ?? getDefaultOpeningPair(teamBPlayers);
 
+  const formatLeaderA = teamAObj?.formatLeadership?.[format];
+  const formatLeaderB = teamBObj?.formatLeadership?.[format];
+
   const wicketkeeperAId =
     options?.wicketkeeperAId ??
-    teamAPlayers.find((p) => p.isWicketkeeper || p.role === 'WICKETKEEPER')?.id ??
+    (formatLeaderA?.wicketkeeperId &&
+    teamAPlayers.some((p) => p.id === formatLeaderA.wicketkeeperId)
+      ? formatLeaderA.wicketkeeperId
+      : teamAPlayers.find((p) => p.isWicketkeeper || p.role === 'WICKETKEEPER')
+          ?.id) ??
     teamAPlayers[2].id;
 
   const wicketkeeperBId =
     options?.wicketkeeperBId ??
-    teamBPlayers.find((p) => p.isWicketkeeper || p.role === 'WICKETKEEPER')?.id ??
+    (formatLeaderB?.wicketkeeperId &&
+    teamBPlayers.some((p) => p.id === formatLeaderB.wicketkeeperId)
+      ? formatLeaderB.wicketkeeperId
+      : teamBPlayers.find((p) => p.isWicketkeeper || p.role === 'WICKETKEEPER')
+          ?.id) ??
     teamBPlayers[2].id;
 
-  const totalOvers = format === 'T20' ? 20 : format === 'ODI' ? 50 : 90;
+  const isTest = format === 'TEST';
+  const day1Roll = isTest ? rollDynamicTestDailyOvers() : null;
+  const totalOvers = format === 'T20' ? 20 : format === 'ODI' ? 50 : 450;
 
   const firstInnings = buildInnings(
     1,
@@ -480,7 +525,9 @@ export async function startQuickMatch(
     teamAPlayers,
     teamBPlayers,
     wicketkeeperBId,
-    format
+    format,
+    undefined,
+    false
   );
 
   const matchId = `match_${Date.now()}`;
@@ -496,7 +543,7 @@ export async function startQuickMatch(
     wicketkeeperAId,
     wicketkeeperBId,
     totalOvers,
-    allowSuperOver: options?.allowSuperOver ?? format !== 'TEST',
+    allowSuperOver: options?.allowSuperOver ?? !isTest,
     infiniteSuperOvers: options?.infiniteSuperOvers ?? false,
     status: 'LIVE',
     state: {
@@ -511,7 +558,24 @@ export async function startQuickMatch(
       isFreeHit: false,
       isSuperOver: false,
       superOverCount: 0,
-      lastBallOutcome: 'Match started!',
+      lastBallOutcome: isTest
+        ? `Day 1 Begins! (${day1Roll!.note})`
+        : 'Match started!',
+      lastDrsEvent: null,
+      ...(isTest
+        ? {
+            currentDay: 1,
+            dayOversBowled: 0,
+            dayOversTarget: day1Roll!.overs,
+            dayBaseOversTarget: day1Roll!.overs,
+            totalMatchOvers: 0,
+            dayPaceBalls: 0,
+            daySpinBalls: 0,
+            dayDelayOvers: 0,
+            dayAppliedPaceAdjust: 0,
+            stumpsNotification: null,
+          }
+        : {}),
     },
     inningsList: [firstInnings],
     createdAt: Date.now(),
@@ -542,7 +606,9 @@ export async function startSuperOver(matchId: string): Promise<void> {
     teamBPlayers,
     teamAPlayers,
     keeperA,
-    'T20'
+    'T20',
+    undefined,
+    true
   );
 
   match.status = 'LIVE';
@@ -561,6 +627,86 @@ export async function startSuperOver(matchId: string): Promise<void> {
     isSuperOver: true,
     superOverCount: match.state.superOverCount + 1,
     lastBallOutcome: `Super Over #${match.state.superOverCount + 1} started!`,
+    lastDrsEvent: null,
+  };
+
+  await db.matches.put(match);
+}
+
+export async function declareTestInnings(matchId: string): Promise<void> {
+  const match = await db.matches.get(matchId);
+  if (!match || match.status !== 'LIVE' || match.format !== 'TEST') return;
+  if (match.state.innings >= 4) return;
+
+  const inningsIdx = match.inningsList.length - 1;
+  const innings = structuredClone(match.inningsList[inningsIdx]);
+  innings.isDeclared = true;
+  match.inningsList[inningsIdx] = innings;
+
+  match.state.dayDelayOvers = (match.state.dayDelayOvers ?? 0) + 2;
+  recalculateTestDayTarget(match.state);
+
+  const nextInningsNum = (innings.inningsNumber + 1) as 2 | 3 | 4;
+  const allPlayers = await db.players.toArray();
+  const nextBatTeamId = innings.bowlingTeamId;
+  const nextBowlTeamId = innings.battingTeamId;
+
+  const nextBatXI = (
+    nextBatTeamId === match.teamAId ? match.playingXIA : match.playingXIB
+  ).map((id) => allPlayers.find((p) => p.id === id)!);
+
+  const nextBowlXI = (
+    nextBowlTeamId === match.teamAId ? match.playingXIA : match.playingXIB
+  ).map((id) => allPlayers.find((p) => p.id === id)!);
+
+  const nextOpeningBowler =
+    nextBowlTeamId === match.teamAId
+      ? match.openingBowlersA?.[0] ?? nextBowlXI[10].id
+      : match.openingBowlersB?.[0] ?? nextBowlXI[10].id;
+
+  const nextKeeper =
+    nextBowlTeamId === match.teamAId
+      ? match.wicketkeeperAId
+      : match.wicketkeeperBId;
+
+  let nextTarget: number | undefined = undefined;
+  if (nextInningsNum === 4) {
+    const teamARuns =
+      match.inningsList[0].runs + (match.inningsList[2]?.runs ?? 0);
+    const teamBRuns = match.inningsList[1].runs;
+    nextTarget = teamARuns - teamBRuns + 1;
+  }
+
+  const nextInnings = buildInnings(
+    nextInningsNum,
+    nextBatTeamId,
+    nextBowlTeamId,
+    nextBatXI,
+    nextBowlXI,
+    nextKeeper,
+    'TEST',
+    nextTarget,
+    false
+  );
+
+  match.inningsList.push(nextInnings);
+  match.state = {
+    ...match.state,
+    strikerId: nextBatXI[0].id,
+    nonStrikerId: nextBatXI[1].id,
+    currentBowlerId: nextOpeningBowler,
+    previousBowlerId: undefined,
+    currentOver: 0,
+    currentBall: 0,
+    totalRuns: 0,
+    wickets: 0,
+    target: nextTarget,
+    innings: nextInningsNum,
+    isFreeHit: false,
+    lastDrsEvent: null,
+    lastBallOutcome: nextTarget
+      ? `Innings Declared! Innings ${nextInningsNum} begins — Target: ${nextTarget}`
+      : `Innings Declared! Innings ${nextInningsNum} begins!`,
   };
 
   await db.matches.put(match);
@@ -570,10 +716,32 @@ export async function playNextBall(matchId: string): Promise<void> {
   const match = await db.matches.get(matchId);
   if (!match || match.status !== 'LIVE') return;
 
-  const state = { ...match.state };
+  const isTestMatch = match.format === 'TEST' && !match.state.isSuperOver;
+  const state: MatchState = { ...match.state, lastDrsEvent: null };
+
+  if (isTestMatch) {
+    if (state.currentDay === undefined) state.currentDay = 1;
+    if (state.dayOversBowled === undefined) state.dayOversBowled = 0;
+    if (state.dayOversTarget === undefined) {
+      const initRoll = rollDynamicTestDailyOvers();
+      state.dayOversTarget = initRoll.overs;
+      state.dayBaseOversTarget = initRoll.overs;
+    }
+    if (state.totalMatchOvers === undefined) state.totalMatchOvers = 0;
+    if (state.dayPaceBalls === undefined) state.dayPaceBalls = 0;
+    if (state.daySpinBalls === undefined) state.daySpinBalls = 0;
+    if (state.dayDelayOvers === undefined) state.dayDelayOvers = 0;
+  }
+
   const inningsIdx = match.inningsList.length - 1;
   const innings = structuredClone(match.inningsList[inningsIdx]);
   if (!innings.bowlingOrder) innings.bowlingOrder = [];
+  if (innings.battingDrsRemaining === undefined) {
+    innings.battingDrsRemaining = state.isSuperOver ? 1 : isTestMatch ? 3 : 2;
+  }
+  if (innings.bowlingDrsRemaining === undefined) {
+    innings.bowlingDrsRemaining = state.isSuperOver ? 1 : isTestMatch ? 3 : 2;
+  }
 
   if (!innings.bowlingOrder.includes(state.currentBowlerId)) {
     innings.bowlingOrder.push(state.currentBowlerId);
@@ -588,50 +756,18 @@ export async function playNextBall(matchId: string): Promise<void> {
     isWicket = false;
   }
 
-  let drsOverturned = false;
-  if (
-    isWicket &&
-    innings.drsRemaining > 0 &&
-    (outcome.dismissalType === 'LBW' || outcome.dismissalType === 'CAUGHT')
-  ) {
-    if (Math.random() < 0.35) {
-      innings.drsRemaining -= 1;
-      if (rollDrsOverturn(outcome.dismissalType)) {
-        isWicket = false;
-        drsOverturned = true;
-      }
-    }
-  }
-
-  const isLegalDelivery =
-    outcome.extrasType !== 'WIDE' && outcome.extrasType !== 'NO_BALL';
-  const totalBallRuns = outcome.runs + outcome.extraRuns;
-
-  innings.runs += totalBallRuns;
-  if (outcome.extrasType === 'WIDE') innings.extras.wides += outcome.extraRuns;
-  if (outcome.extrasType === 'NO_BALL') innings.extras.noBalls += outcome.extraRuns;
-  if (outcome.extrasType === 'BYE') innings.extras.byes += outcome.extraRuns;
-  if (outcome.extrasType === 'LEG_BYE') innings.extras.legByes += outcome.extraRuns;
-  innings.extras.total += outcome.extraRuns;
-
-  if (outcome.extrasType !== 'WIDE') striker.balls += 1;
-  if (!outcome.extrasType || outcome.extrasType === 'NO_BALL') {
-    striker.runs += outcome.runs;
-    if (outcome.runs === 4) striker.fours += 1;
-    if (outcome.runs === 6) striker.sixes += 1;
-  }
-
-  if (outcome.extrasType !== 'BYE' && outcome.extrasType !== 'LEG_BYE') {
-    bowler.runsConceded += totalBallRuns;
-    bowler.currentOverRuns += totalBallRuns;
-  }
+  let effectiveRuns = outcome.runs;
+  let effectiveExtrasType: ExtrasType = outcome.extrasType;
+  let effectiveExtraRuns = outcome.extraRuns;
 
   const allPlayersForLookup = await db.players.toArray();
   const bowlerProfile = allPlayersForLookup.find((p) => p.id === bowler.playerId);
-  const isOutrightFastBowler =
-    bowlerProfile?.bowlingStyle === 'RF' || bowlerProfile?.bowlingStyle === 'LF';
+  const style = bowlerProfile?.bowlingStyle ?? 'RM';
+  const isOutrightFastBowler = style === 'RF' || style === 'LF';
+  const isSpinBowler =
+    style === 'OB' || style === 'LB' || style === 'SLA' || style === 'LWS';
 
-  let effectiveDismissal = outcome.dismissalType;
+  let effectiveDismissal: DismissalType | undefined = outcome.dismissalType;
   if (isWicket && effectiveDismissal === 'STUMPED' && isOutrightFastBowler) {
     effectiveDismissal = 'CAUGHT';
   }
@@ -639,15 +775,142 @@ export async function playNextBall(matchId: string): Promise<void> {
   const fieldingIds = Object.keys(innings.bowlingCard).filter(
     (id) => id !== bowler.playerId
   );
-  const isKeeperCatch =
+  const isKeeperCatchFromFastStumping =
     effectiveDismissal === 'CAUGHT' &&
     outcome.dismissalType === 'STUMPED' &&
     isOutrightFastBowler;
 
-  const chosenFielderId =
-    effectiveDismissal === 'STUMPED' || isKeeperCatch
+  let chosenFielderId =
+    effectiveDismissal === 'STUMPED' || isKeeperCatchFromFastStumping
       ? innings.activeWicketkeeperId
       : fieldingIds[Math.floor(Math.random() * fieldingIds.length)];
+
+  const isKeeperCatch =
+    effectiveDismissal === 'CAUGHT' &&
+    chosenFielderId === innings.activeWicketkeeperId;
+
+  const drsTrigger = evaluateDrsTrigger({
+    isWicket,
+    effectiveDismissal,
+    isKeeperCatch,
+    extrasType: effectiveExtrasType,
+    runs: effectiveRuns,
+    isFreeHit: state.isFreeHit,
+    battingDrsRemaining: innings.battingDrsRemaining,
+    bowlingDrsRemaining: innings.bowlingDrsRemaining,
+  });
+
+  let drsReviewEvent: DrsReviewEvent | undefined;
+  let drsOverturned = false;
+
+  if (drsTrigger.triggered && drsTrigger.side && drsTrigger.reason) {
+    const verdict = resolveDrsReview();
+    const reviewingTeamId =
+      drsTrigger.side === 'BATTING'
+        ? innings.battingTeamId
+        : innings.bowlingTeamId;
+    const reviewingTeamObj = await db.teams.get(reviewingTeamId);
+    const reviewingShort =
+      reviewingTeamObj?.shortName ??
+      (drsTrigger.side === 'BATTING' ? 'BAT' : 'BOWL');
+    const reasonLabel = formatDrsReasonLabel(drsTrigger.reason);
+
+    const reviewRetained = verdict !== 'STRUCK_DOWN';
+    if (!reviewRetained) {
+      if (drsTrigger.side === 'BATTING') {
+        innings.battingDrsRemaining = Math.max(
+          0,
+          innings.battingDrsRemaining - 1
+        );
+      } else {
+        innings.bowlingDrsRemaining = Math.max(
+          0,
+          innings.bowlingDrsRemaining - 1
+        );
+      }
+    }
+
+    const reviewsRemainingAfter =
+      drsTrigger.side === 'BATTING'
+        ? innings.battingDrsRemaining
+        : innings.bowlingDrsRemaining;
+
+    let summaryText = '';
+
+    if (verdict === 'OVERTURNED') {
+      drsOverturned = true;
+
+      if (drsTrigger.side === 'BATTING') {
+        isWicket = false;
+        effectiveDismissal = undefined;
+        summaryText = `🟢 DRS REVIEW (${reviewingShort} - ${reasonLabel}): OVERTURNED! ${striker.name} is NOT OUT (Review Retained)`;
+      } else {
+        isWicket = true;
+
+        if (
+          drsTrigger.reason === 'LEG_BYE_LBW' ||
+          drsTrigger.reason === 'LBW'
+        ) {
+          effectiveRuns = 0;
+          effectiveExtrasType = null;
+          effectiveExtraRuns = 0;
+          effectiveDismissal = 'LBW';
+          summaryText = `🟢 DRS REVIEW (${reviewingShort} - ${reasonLabel}): OVERTURNED! WICKET — lbw b ${bowler.name} (Review Retained)`;
+        } else {
+          effectiveRuns = 0;
+          effectiveExtrasType = null;
+          effectiveExtraRuns = 0;
+          effectiveDismissal = 'CAUGHT';
+          chosenFielderId = innings.activeWicketkeeperId;
+          const keeperName =
+            innings.bowlingCard[chosenFielderId]?.name ?? 'Keeper';
+          summaryText = `🟢 DRS REVIEW (${reviewingShort} - ${reasonLabel}): OVERTURNED! WICKET — c †${keeperName} b ${bowler.name} (Review Retained)`;
+        }
+      }
+    } else if (verdict === 'UMPIRES_CALL') {
+      const callStanding = isWicket ? 'Out stands' : 'Not Out stands';
+      summaryText = `🟡 DRS REVIEW (${reviewingShort} - ${reasonLabel}): UMPIRE'S CALL! ${callStanding} (Review Retained)`;
+    } else {
+      const callStanding = isWicket ? 'OUT STANDS' : 'NOT OUT STANDS';
+      summaryText = `🔴 DRS REVIEW (${reviewingShort} - ${reasonLabel}): ${callStanding}! ${reviewingShort} lose a review (${reviewsRemainingAfter} left)`;
+    }
+
+    drsReviewEvent = {
+      reviewingTeamId,
+      reviewingTeamShortName: reviewingShort,
+      reviewingSide: drsTrigger.side,
+      reason: drsTrigger.reason,
+      verdict,
+      reviewRetained,
+      reviewsRemainingAfter,
+      summaryText,
+    };
+
+    state.lastDrsEvent = drsReviewEvent;
+  }
+
+  const isLegalDelivery =
+    effectiveExtrasType !== 'WIDE' && effectiveExtrasType !== 'NO_BALL';
+  const totalBallRuns = effectiveRuns + effectiveExtraRuns;
+
+  innings.runs += totalBallRuns;
+  if (effectiveExtrasType === 'WIDE') innings.extras.wides += effectiveExtraRuns;
+  if (effectiveExtrasType === 'NO_BALL') innings.extras.noBalls += effectiveExtraRuns;
+  if (effectiveExtrasType === 'BYE') innings.extras.byes += effectiveExtraRuns;
+  if (effectiveExtrasType === 'LEG_BYE') innings.extras.legByes += effectiveExtraRuns;
+  innings.extras.total += effectiveExtraRuns;
+
+  if (effectiveExtrasType !== 'WIDE') striker.balls += 1;
+  if (!effectiveExtrasType || effectiveExtrasType === 'NO_BALL') {
+    striker.runs += effectiveRuns;
+    if (effectiveRuns === 4) striker.fours += 1;
+    if (effectiveRuns === 6) striker.sixes += 1;
+  }
+
+  if (effectiveExtrasType !== 'BYE' && effectiveExtrasType !== 'LEG_BYE') {
+    bowler.runsConceded += totalBallRuns;
+    bowler.currentOverRuns += totalBallRuns;
+  }
 
   const fielderName = innings.bowlingCard[chosenFielderId]?.name ?? 'Sub';
   const isKeeperFielder = chosenFielderId === innings.activeWicketkeeperId;
@@ -655,8 +918,8 @@ export async function playNextBall(matchId: string): Promise<void> {
   const maxWickets = state.isSuperOver ? 2 : 10;
   let outcomeLabel = `${totalBallRuns}`;
 
-  if (drsOverturned) {
-    outcomeLabel = 'NOT OUT (DRS Overturned!)';
+  if (drsReviewEvent && drsReviewEvent.verdict === 'OVERTURNED' && !isWicket) {
+    outcomeLabel = `0 — NOT OUT (DRS Overturned!)`;
   } else if (isWicket) {
     innings.wickets += 1;
     striker.isOut = true;
@@ -673,29 +936,40 @@ export async function playNextBall(matchId: string): Promise<void> {
         ? `st †${fielderName} b ${bowler.name}`
         : `b ${bowler.name}`;
 
-    outcomeLabel = `WICKET! (${striker.dismissalText})`;
+    outcomeLabel =
+      drsReviewEvent?.verdict === 'OVERTURNED'
+        ? `WICKET! (${striker.dismissalText}) [DRS Overturned]`
+        : `WICKET! (${striker.dismissalText})`;
 
     if (innings.wickets < maxWickets) {
       const nextBatterId = innings.battingOrder[innings.wickets + 1];
       if (nextBatterId) state.strikerId = nextBatterId;
     }
-  } else if (outcome.extrasType) {
-    outcomeLabel = `${outcome.extraRuns}${
-      outcome.extrasType === 'WIDE'
+  } else if (effectiveExtrasType) {
+    outcomeLabel = `${effectiveExtraRuns}${
+      effectiveExtrasType === 'WIDE'
         ? 'wd'
-        : outcome.extrasType === 'NO_BALL'
+        : effectiveExtrasType === 'NO_BALL'
         ? 'nb'
-        : outcome.extrasType === 'BYE'
+        : effectiveExtrasType === 'BYE'
         ? 'b'
         : 'lb'
     }`;
-  } else if (outcome.runs === 4) {
+  } else if (effectiveRuns === 4) {
     outcomeLabel = 'FOUR!';
-  } else if (outcome.runs === 6) {
+  } else if (effectiveRuns === 6) {
     outcomeLabel = 'SIX!';
   }
 
-  state.isFreeHit = outcome.extrasType === 'NO_BALL';
+  if (drsReviewEvent && drsReviewEvent.verdict !== 'OVERTURNED') {
+    const tag =
+      drsReviewEvent.verdict === 'UMPIRES_CALL'
+        ? `[DRS: Umpire's Call]`
+        : `[DRS: ${drsReviewEvent.reviewingTeamShortName} Lost Review]`;
+    outcomeLabel = `${outcomeLabel} ${tag}`;
+  }
+
+  state.isFreeHit = effectiveExtrasType === 'NO_BALL';
 
   if (totalBallRuns % 2 === 1) {
     [state.strikerId, state.nonStrikerId] = [state.nonStrikerId, state.strikerId];
@@ -703,6 +977,25 @@ export async function playNextBall(matchId: string): Promise<void> {
 
   const eventOver = state.currentOver;
   const eventBall = state.currentBall + 1;
+
+  if (isTestMatch) {
+    if (isWicket) {
+      state.dayDelayOvers = (state.dayDelayOvers ?? 0) + 0.35;
+    }
+    if (drsReviewEvent) {
+      state.dayDelayOvers = (state.dayDelayOvers ?? 0) + 0.4;
+    }
+    if (isLegalDelivery) {
+      if (isOutrightFastBowler) {
+        state.dayPaceBalls = (state.dayPaceBalls ?? 0) + 1;
+      } else if (isSpinBowler) {
+        state.daySpinBalls = (state.daySpinBalls ?? 0) + 1;
+      }
+    }
+    recalculateTestDayTarget(state);
+  }
+
+  let completedOverThisBall = false;
 
   if (isLegalDelivery) {
     bowler.ballsBowled += 1;
@@ -712,6 +1005,7 @@ export async function playNextBall(matchId: string): Promise<void> {
     state.currentBall += 1;
 
     if (state.currentBall === 6) {
+      completedOverThisBall = true;
       if (bowler.currentOverRuns === 0) bowler.maidens += 1;
       bowler.currentOverRuns = 0;
 
@@ -724,6 +1018,12 @@ export async function playNextBall(matchId: string): Promise<void> {
       state.currentBall = 0;
       innings.overs = state.currentOver;
       innings.ballsInCurrentOver = 0;
+
+      if (isTestMatch) {
+        state.dayOversBowled = (state.dayOversBowled ?? 0) + 1;
+        state.totalMatchOvers = (state.totalMatchOvers ?? 0) + 1;
+        recalculateTestDayTarget(state);
+      }
 
       [state.strikerId, state.nonStrikerId] = [state.nonStrikerId, state.strikerId];
 
@@ -749,17 +1049,23 @@ export async function playNextBall(matchId: string): Promise<void> {
   state.lastBallOutcome = `${eventOver}.${eventBall} ${bowler.name} to ${striker.name}: ${outcomeLabel}`;
   match.inningsList[inningsIdx] = innings;
 
-  const oversFinished = state.currentOver >= match.totalOvers;
+  const oversFinished = !isTestMatch && state.currentOver >= match.totalOvers;
   const allOut = innings.wickets >= maxWickets;
   const targetChased =
     innings.target !== undefined && innings.runs >= innings.target;
 
-  const isFinalInnings =
-    match.format === 'TEST' && !state.isSuperOver
-      ? innings.inningsNumber === 4
-      : innings.inningsNumber === 2;
+  const isFinalInnings = isTestMatch
+    ? innings.inningsNumber === 4
+    : innings.inningsNumber === 2;
+
+  let matchCompletedNow = false;
 
   if (!isFinalInnings && (oversFinished || allOut)) {
+    if (isTestMatch) {
+      state.dayDelayOvers = (state.dayDelayOvers ?? 0) + 2;
+      recalculateTestDayTarget(state);
+    }
+
     const nextInningsNum = (innings.inningsNumber + 1) as 2 | 3 | 4;
     const allPlayers = await db.players.toArray();
     const nextBatTeamId = innings.bowlingTeamId;
@@ -784,7 +1090,7 @@ export async function playNextBall(matchId: string): Promise<void> {
         : match.wicketkeeperBId;
 
     let nextTarget: number | undefined = undefined;
-    if (match.format !== 'TEST' || state.isSuperOver) {
+    if (!isTestMatch) {
       nextTarget = innings.runs + 1;
     } else if (nextInningsNum === 4) {
       const teamARuns =
@@ -801,67 +1107,102 @@ export async function playNextBall(matchId: string): Promise<void> {
       nextBowlXI,
       nextKeeper,
       match.format,
-      nextTarget
+      nextTarget,
+      state.isSuperOver
     );
 
     match.inningsList.push(nextInnings);
-    match.state = {
-      strikerId: nextBatXI[0].id,
-      nonStrikerId: nextBatXI[1].id,
-      currentBowlerId: nextOpeningBowler,
-      currentOver: 0,
-      currentBall: 0,
-      totalRuns: 0,
-      wickets: 0,
-      target: nextTarget,
-      innings: nextInningsNum,
-      isFreeHit: false,
-      isSuperOver: state.isSuperOver,
-      superOverCount: state.superOverCount,
-      lastBallOutcome: nextTarget
-        ? `Innings ${nextInningsNum} begins! Target: ${nextTarget}`
-        : `Innings ${nextInningsNum} begins!`,
-    };
+    state.strikerId = nextBatXI[0].id;
+    state.nonStrikerId = nextBatXI[1].id;
+    state.currentBowlerId = nextOpeningBowler;
+    state.previousBowlerId = undefined;
+    state.currentOver = 0;
+    state.currentBall = 0;
+    state.totalRuns = 0;
+    state.wickets = 0;
+    state.target = nextTarget;
+    state.innings = nextInningsNum;
+    state.isFreeHit = false;
+    state.lastBallOutcome = nextTarget
+      ? `Innings ${nextInningsNum} begins! Target: ${nextTarget}`
+      : `Innings ${nextInningsNum} begins!`;
   } else if (isFinalInnings && (targetChased || oversFinished || allOut)) {
     const battingTeam = await db.teams.get(innings.battingTeamId);
     const bowlingTeam = await db.teams.get(innings.bowlingTeamId);
 
-    const battingTotal =
-      match.format === 'TEST' && !state.isSuperOver
-        ? match.inningsList[1].runs + innings.runs
-        : innings.runs;
-    const bowlingTotal =
-      match.format === 'TEST' && !state.isSuperOver
-        ? match.inningsList[0].runs + match.inningsList[2].runs
-        : match.inningsList[0].runs;
-
-    match.state = state;
+    const battingTotal = isTestMatch
+      ? match.inningsList[1].runs + innings.runs
+      : innings.runs;
+    const bowlingTotal = isTestMatch
+      ? match.inningsList[0].runs + match.inningsList[2].runs
+      : match.inningsList[0].runs;
 
     if (targetChased) {
       match.status = 'COMPLETED';
       match.result = `${battingTeam?.name} won by ${maxWickets - innings.wickets} wickets`;
-      await syncCareerStats(match);
+      matchCompletedNow = true;
     } else if (battingTotal < bowlingTotal) {
       match.status = 'COMPLETED';
       match.result = `${bowlingTeam?.name} won by ${bowlingTotal - battingTotal} runs`;
-      await syncCareerStats(match);
-    } else if (match.format === 'TEST' && !allOut && oversFinished) {
-      match.status = 'COMPLETED';
-      match.result = 'Test Match Drawn';
-      await syncCareerStats(match);
+      matchCompletedNow = true;
+    } else if (isTestMatch && allOut && battingTotal === bowlingTotal) {
+      match.status = 'TIED';
+      match.result = 'Test Match Tied!';
+      matchCompletedNow = true;
     } else {
       if (match.allowSuperOver && match.infiniteSuperOvers) {
+        match.state = state;
         await db.matches.put(match);
         await startSuperOver(match.id);
         return;
       }
       match.status = 'TIED';
       match.result = 'Match Tied!';
-      if (!match.allowSuperOver) await syncCareerStats(match);
+      if (!match.allowSuperOver) matchCompletedNow = true;
     }
-  } else {
-    match.state = state;
   }
+
+  if (
+    isTestMatch &&
+    match.status === 'LIVE' &&
+    completedOverThisBall &&
+    (state.dayOversBowled ?? 0) >= (state.dayOversTarget ?? 90)
+  ) {
+    const finishedDay = state.currentDay ?? 1;
+    const bowledToday = state.dayOversBowled ?? 0;
+    const activeInn = match.inningsList[match.inningsList.length - 1];
+    const activeBatTeam = await db.teams.get(activeInn.battingTeamId);
+
+    if (finishedDay >= 5) {
+      match.status = 'COMPLETED';
+      match.result = 'Test Match Drawn';
+      state.lastBallOutcome = `STUMPS — Day 5 Ended (${bowledToday} overs bowled). Test Match Drawn!`;
+      matchCompletedNow = true;
+    } else {
+      const nextDay = finishedDay + 1;
+      const nextDayRoll = rollDynamicTestDailyOvers();
+
+      state.currentDay = nextDay;
+      state.dayOversBowled = 0;
+      state.dayOversTarget = nextDayRoll.overs;
+      state.dayBaseOversTarget = nextDayRoll.overs;
+      state.dayPaceBalls = 0;
+      state.daySpinBalls = 0;
+      state.dayDelayOvers = 0;
+      state.dayAppliedPaceAdjust = 0;
+
+      const stumpsMsg = `STUMPS — Day ${finishedDay} Ended (${bowledToday} overs bowled • ${
+        activeBatTeam?.shortName ?? 'BAT'
+      } ${activeInn.runs}/${activeInn.wickets}). Moving to Day ${nextDay} (${
+        nextDayRoll.note
+      }).`;
+
+      state.stumpsNotification = stumpsMsg;
+      state.lastBallOutcome = stumpsMsg;
+    }
+  }
+
+  match.state = state;
 
   const ballEvent: BallEvent = {
     matchId: match.id,
@@ -870,13 +1211,14 @@ export async function playNextBall(matchId: string): Promise<void> {
     ball: eventBall,
     batsmanId: striker.playerId,
     bowlerId: bowler.playerId,
-    runs: outcome.runs,
-    extrasType: outcome.extrasType,
-    extraRuns: outcome.extraRuns,
+    runs: effectiveRuns,
+    extrasType: effectiveExtrasType,
+    extraRuns: effectiveExtraRuns,
     isWicket,
     dismissalType: effectiveDismissal,
     fielderId: isWicket ? chosenFielderId : undefined,
     isFreeHit: state.isFreeHit,
+    drsReview: drsReviewEvent,
     drsOverturned,
     commentary: state.lastBallOutcome,
     timestamp: Date.now(),
@@ -886,6 +1228,10 @@ export async function playNextBall(matchId: string): Promise<void> {
     await db.matches.put(match);
     await db.ballEvents.add(ballEvent);
   });
+
+  if (matchCompletedNow) {
+    await syncCareerStats(match);
+  }
 }
 
 export async function playFullOver(matchId: string): Promise<void> {
@@ -893,14 +1239,16 @@ export async function playFullOver(matchId: string): Promise<void> {
   if (!initial || initial.status !== 'LIVE') return;
   const startOver = initial.state.currentOver;
   const startInnings = initial.state.innings;
+  const startDay = initial.state.currentDay;
 
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 15; i++) {
     const current = await db.matches.get(matchId);
     if (
       !current ||
       current.status !== 'LIVE' ||
       current.state.currentOver !== startOver ||
-      current.state.innings !== startInnings
+      current.state.innings !== startInnings ||
+      current.state.currentDay !== startDay
     ) {
       break;
     }
@@ -914,7 +1262,7 @@ export async function playFirstInnings(matchId: string): Promise<void> {
     return;
   }
 
-  for (let i = 0; i < 1000; i++) {
+  for (let i = 0; i < 2000; i++) {
     const current = await db.matches.get(matchId);
     if (
       !current ||
@@ -927,8 +1275,44 @@ export async function playFirstInnings(matchId: string): Promise<void> {
   }
 }
 
-export async function playEntireMatch(matchId: string): Promise<void> {
-  for (let i = 0; i < 3500; i++) {
+export async function simulateCurrentDay(matchId: string): Promise<void> {
+  const initial = await db.matches.get(matchId);
+  if (!initial || initial.status !== 'LIVE') return;
+  const startDay = initial.state.currentDay ?? 1;
+
+  for (let i = 0; i < 800; i++) {
+    const current = await db.matches.get(matchId);
+    if (
+      !current ||
+      current.status !== 'LIVE' ||
+      (current.state.currentDay ?? 1) !== startDay
+    ) {
+      break;
+    }
+    await playNextBall(matchId);
+  }
+}
+
+export async function simulateCurrentInnings(matchId: string): Promise<void> {
+  const initial = await db.matches.get(matchId);
+  if (!initial || initial.status !== 'LIVE') return;
+  const startInnings = initial.state.innings;
+
+  for (let i = 0; i < 2500; i++) {
+    const current = await db.matches.get(matchId);
+    if (
+      !current ||
+      current.status !== 'LIVE' ||
+      current.state.innings !== startInnings
+    ) {
+      break;
+    }
+    await playNextBall(matchId);
+  }
+}
+
+export async function simulateFullMatch(matchId: string): Promise<void> {
+  for (let i = 0; i < 3600; i++) {
     const current = await db.matches.get(matchId);
     if (
       !current ||
@@ -939,4 +1323,8 @@ export async function playEntireMatch(matchId: string): Promise<void> {
     }
     await playNextBall(matchId);
   }
+}
+
+export async function playEntireMatch(matchId: string): Promise<void> {
+  await simulateFullMatch(matchId);
 }
