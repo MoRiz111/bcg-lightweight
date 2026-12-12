@@ -15,7 +15,26 @@ export interface TournamentPreset {
   allowGroupStageTie: boolean;
 }
 
+export interface FixtureLineupOverrides {
+  batFirstTeamId?: string;
+  bowlFirstTeamId?: string;
+  playingXIA?: string[];
+  playingXIB?: string[];
+  openingBowlersA?: [string, string];
+  openingBowlersB?: [string, string];
+  wicketkeeperAId?: string;
+  wicketkeeperBId?: string;
+  tossSummary?: string;
+}
+
 export const TOURNAMENT_PRESETS: TournamentPreset[] = [
+  {
+    formatType: 'BILATERAL',
+    label: 'Bilateral Series (2 Teams)',
+    matchFormat: 'T20',
+    defaultTeamCount: 2,
+    allowGroupStageTie: false,
+  },
   {
     formatType: 'IPL',
     label: 'Indian Premier League (IPL)',
@@ -39,7 +58,6 @@ export const TOURNAMENT_PRESETS: TournamentPreset[] = [
   },
 ];
 
-// Generates round-robin fixtures using the circle rotation method so no team plays back-to-back matches
 function buildRoundRobinFixtures(teamIds: string[]): TournamentFixture[] {
   const teams = [...teamIds];
   if (teams.length % 2 === 1) {
@@ -64,7 +82,6 @@ function buildRoundRobinFixtures(teamIds: string[]): TournamentFixture[] {
       }
     }
 
-    // Order matches within this round so the first match avoids teams that played at the end of the previous round
     roundPairs.sort((a, b) => {
       const aOverlap =
         (lastPlayedTeams.has(a[0]) ? 1 : 0) + (lastPlayedTeams.has(a[1]) ? 1 : 0);
@@ -86,7 +103,6 @@ function buildRoundRobinFixtures(teamIds: string[]): TournamentFixture[] {
       matchNumber++;
     }
 
-    // Rotate all teams except the first anchor team
     const fixed = teams[0];
     const rest = teams.slice(1);
     rest.unshift(rest.pop()!);
@@ -96,11 +112,32 @@ function buildRoundRobinFixtures(teamIds: string[]): TournamentFixture[] {
   return fixtures;
 }
 
+function buildBilateralFixtures(
+  teamAId: string,
+  teamBId: string,
+  seriesLength: number
+): TournamentFixture[] {
+  const fixtures: TournamentFixture[] = [];
+  for (let m = 1; m <= seriesLength; m++) {
+    const swapOrder = m % 2 === 0;
+    fixtures.push({
+      id: `fix_bil_${m}_${Date.now() + m}`,
+      matchNumber: m,
+      stage: 'BILATERAL',
+      teamAId: swapOrder ? teamBId : teamAId,
+      teamBId: swapOrder ? teamAId : teamBId,
+      status: 'UPCOMING',
+    });
+  }
+  return fixtures;
+}
+
 export async function createTournament(
   name: string,
   formatType: Tournament['formatType'],
   matchFormat: MatchFormat,
-  teamIds: string[]
+  teamIds: string[],
+  bilateralMatchCount = 3
 ): Promise<string> {
   const pointsTable: PointsTableEntry[] = teamIds.map((teamId) => ({
     teamId,
@@ -108,6 +145,7 @@ export async function createTournament(
     wins: 0,
     losses: 0,
     ties: 0,
+    draws: 0,
     points: 0,
     runsScored: 0,
     oversFaced: 0,
@@ -116,7 +154,11 @@ export async function createTournament(
     netRunRate: 0,
   }));
 
-  const fixtures = buildRoundRobinFixtures(teamIds);
+  const fixtures =
+    formatType === 'BILATERAL'
+      ? buildBilateralFixtures(teamIds[0], teamIds[1], bilateralMatchCount)
+      : buildRoundRobinFixtures(teamIds);
+
   const id = `tourn_${Date.now()}`;
 
   const tournament: Tournament = {
@@ -148,6 +190,7 @@ function getEffectiveNrrOvers(
 function sortPointsTable(table: PointsTableEntry[]): PointsTableEntry[] {
   return [...table].sort((a, b) => {
     if (b.points !== a.points) return b.points - a.points;
+    if (b.wins !== a.wins) return b.wins - a.wins;
     return b.netRunRate - a.netRunRate;
   });
 }
@@ -165,13 +208,14 @@ export async function syncMatchToTournament(matchId: string): Promise<void> {
 
   const inn1 = match.inningsList[0];
   const inn2 = match.inningsList[1];
-  const allottedOvers = match.format === 'T20' ? 20 : 50;
+  const allottedOvers = match.format === 'T20' ? 20 : match.format === 'ODI' ? 50 : 90;
 
   const teamA = await db.teams.get(match.teamAId);
   const teamB = await db.teams.get(match.teamBId);
   let winnerTeamId: string | undefined;
+  const isDraw = match.result === 'Test Match Drawn';
 
-  if (match.status === 'COMPLETED' && match.result) {
+  if (match.status === 'COMPLETED' && !isDraw && match.result) {
     if (teamA && match.result.startsWith(teamA.name)) {
       winnerTeamId = teamA.id;
     } else if (teamB && match.result.startsWith(teamB.name)) {
@@ -195,7 +239,109 @@ export async function syncMatchToTournament(matchId: string): Promise<void> {
   fixture.loserTeamId = loserTeamId;
   fixture.result = match.result;
 
-  // 1. GROUP STAGE -> Update Points Table & NRR, then generate Playoffs when done
+  if (fixture.stage === 'BILATERAL') {
+    const entryA = tournament.pointsTable.find(
+      (e) => e.teamId === match.teamAId
+    );
+    const entryB = tournament.pointsTable.find(
+      (e) => e.teamId === match.teamBId
+    );
+
+    if (entryA && entryB) {
+      entryA.matchesPlayed += 1;
+      entryB.matchesPlayed += 1;
+
+      if (inn1 && inn2 && match.format !== 'TEST') {
+        const inn1Overs = getEffectiveNrrOvers(
+          inn1.wickets,
+          Math.floor(inn1.overs),
+          inn1.ballsInCurrentOver,
+          allottedOvers
+        );
+        const inn2Overs = getEffectiveNrrOvers(
+          inn2.wickets,
+          Math.floor(inn2.overs),
+          inn2.ballsInCurrentOver,
+          allottedOvers
+        );
+
+        const batFirstEntry =
+          inn1.battingTeamId === entryA.teamId ? entryA : entryB;
+        const batSecondEntry =
+          inn2.battingTeamId === entryA.teamId ? entryA : entryB;
+
+        batFirstEntry.runsScored += inn1.runs;
+        batFirstEntry.oversFaced += inn1Overs;
+        batFirstEntry.runsConceded += inn2.runs;
+        batFirstEntry.oversBowled += inn2Overs;
+
+        batSecondEntry.runsScored += inn2.runs;
+        batSecondEntry.oversFaced += inn2Overs;
+        batSecondEntry.runsConceded += inn1.runs;
+        batSecondEntry.oversBowled += inn1Overs;
+      }
+
+      if (isDraw) {
+        entryA.draws = (entryA.draws ?? 0) + 1;
+        entryB.draws = (entryB.draws ?? 0) + 1;
+        entryA.points += 1;
+        entryB.points += 1;
+      } else if (!winnerTeamId) {
+        entryA.ties += 1;
+        entryB.ties += 1;
+        entryA.points += 1;
+        entryB.points += 1;
+      } else if (winnerTeamId === entryA.teamId) {
+        entryA.wins += 1;
+        entryA.points += 2;
+        entryB.losses += 1;
+      } else {
+        entryB.wins += 1;
+        entryB.points += 2;
+        entryA.losses += 1;
+      }
+
+      for (const entry of [entryA, entryB]) {
+        const forRate =
+          entry.oversFaced > 0 ? entry.runsScored / entry.oversFaced : 0;
+        const againstRate =
+          entry.oversBowled > 0 ? entry.runsConceded / entry.oversBowled : 0;
+        entry.netRunRate = Number((forRate - againstRate).toFixed(3));
+      }
+    }
+
+    tournament.pointsTable = sortPointsTable(tournament.pointsTable);
+
+    const allSeriesDone = tournament.fixtures.every(
+      (f) => f.status === 'COMPLETED'
+    );
+
+    if (allSeriesDone) {
+      tournament.status = 'COMPLETED';
+      const row1 = tournament.pointsTable[0];
+      const row2 = tournament.pointsTable[1];
+      const t1 = await db.teams.get(row1.teamId);
+      const t2 = await db.teams.get(row2.teamId);
+
+      if (row1.wins > row2.wins) {
+        tournament.championTeamId = row1.teamId;
+        tournament.seriesResultText = `${t1?.name ?? 'Team 1'} won the ${
+          tournament.fixtures.length
+        }-match ${tournament.matchFormat} series ${row1.wins}–${row2.wins}`;
+      } else if (row2.wins > row1.wins) {
+        tournament.championTeamId = row2.teamId;
+        tournament.seriesResultText = `${t2?.name ?? 'Team 2'} won the ${
+          tournament.fixtures.length
+        }-match ${tournament.matchFormat} series ${row2.wins}–${row1.wins}`;
+      } else {
+        tournament.seriesResultText = `${tournament.fixtures.length}-match ${tournament.matchFormat} series drawn ${row1.wins}–${row2.wins}`;
+      }
+    }
+
+    await db.tournaments.put(tournament);
+    return;
+  }
+
   if (fixture.stage === 'GROUP' && inn1 && inn2) {
     const inn1Overs = getEffectiveNrrOvers(
       inn1.wickets,
@@ -267,7 +413,6 @@ export async function syncMatchToTournament(matchId: string): Promise<void> {
 
       if (tournament.pointsTable.length >= 4) {
         if (tournament.formatType === 'IPL') {
-          // Authentic IPL Playoff Format: Qualifier 1 (#1 vs #2) & Eliminator (#3 vs #4)
           tournament.fixtures.push(
             {
               id: `fix_q1_${Date.now()}`,
@@ -287,7 +432,6 @@ export async function syncMatchToTournament(matchId: string): Promise<void> {
             }
           );
         } else {
-          // World Cup Knockouts: Semi-Final 1 (#1 vs #4) & Semi-Final 2 (#2 vs #3)
           tournament.fixtures.push(
             {
               id: `fix_sf1_${Date.now()}`,
@@ -322,7 +466,6 @@ export async function syncMatchToTournament(matchId: string): Promise<void> {
     fixture.stage === 'QUALIFIER_1' ||
     fixture.stage === 'ELIMINATOR'
   ) {
-    // IPL Playoff Progression: Loser of Qualifier 1 vs Winner of Eliminator -> Qualifier 2
     const q1 = tournament.fixtures.find((f) => f.stage === 'QUALIFIER_1');
     const elim = tournament.fixtures.find((f) => f.stage === 'ELIMINATOR');
     const hasQ2 = tournament.fixtures.some((f) => f.stage === 'QUALIFIER_2');
@@ -344,7 +487,6 @@ export async function syncMatchToTournament(matchId: string): Promise<void> {
       });
     }
   } else if (fixture.stage === 'QUALIFIER_2') {
-    // IPL Final: Winner of Qualifier 1 vs Winner of Qualifier 2
     const q1 = tournament.fixtures.find((f) => f.stage === 'QUALIFIER_1');
     const hasFinal = tournament.fixtures.some((f) => f.stage === 'FINAL');
 
@@ -385,9 +527,11 @@ export async function syncMatchToTournament(matchId: string): Promise<void> {
   await db.tournaments.put(tournament);
 }
 
+// Launches a tournament/bilateral fixture with optional custom Playing XI, toss, and opening bowlers
 export async function launchTournamentFixture(
   tournamentId: string,
-  fixtureId: string
+  fixtureId: string,
+  overrides?: FixtureLineupOverrides
 ): Promise<string> {
   const tournament = await db.tournaments.get(tournamentId);
   if (!tournament) throw new Error('Tournament not found');
@@ -396,14 +540,26 @@ export async function launchTournamentFixture(
 
   if (fixture.matchId) return fixture.matchId;
 
-  const isKnockout = fixture.stage !== 'GROUP';
-  const allowSuperOver = isKnockout || tournament.formatType !== 'IPL';
+  const isKnockout =
+    fixture.stage !== 'GROUP' && fixture.stage !== 'BILATERAL';
+  const allowSuperOver =
+    tournament.matchFormat !== 'TEST' &&
+    (isKnockout || tournament.formatType !== 'IPL');
+
+  const batFirstId = overrides?.batFirstTeamId ?? fixture.teamAId;
+  const bowlFirstId = overrides?.bowlFirstTeamId ?? fixture.teamBId;
 
   const matchId = await startQuickMatch(
-    fixture.teamAId,
-    fixture.teamBId,
+    batFirstId,
+    bowlFirstId,
     tournament.matchFormat,
     {
+      playingXIA: overrides?.playingXIA,
+      playingXIB: overrides?.playingXIB,
+      openingBowlersA: overrides?.openingBowlersA,
+      openingBowlersB: overrides?.openingBowlersB,
+      wicketkeeperAId: overrides?.wicketkeeperAId,
+      wicketkeeperBId: overrides?.wicketkeeperBId,
       allowSuperOver,
       infiniteSuperOvers: isKnockout,
     }
@@ -412,6 +568,7 @@ export async function launchTournamentFixture(
   await db.matches.update(matchId, {
     tournamentId: tournament.id,
     fixtureId: fixture.id,
+    ...(overrides?.tossSummary ? { tossSummary: overrides.tossSummary } : {}),
   });
 
   fixture.matchId = matchId;
@@ -421,13 +578,19 @@ export async function launchTournamentFixture(
   return matchId;
 }
 
+// Fast-simulates an entire tournament/bilateral fixture (supports custom Playing XI overrides too)
 export async function simulateTournamentFixture(
   tournamentId: string,
-  fixtureId: string
+  fixtureId: string,
+  overrides?: FixtureLineupOverrides
 ): Promise<void> {
-  const matchId = await launchTournamentFixture(tournamentId, fixtureId);
+  const matchId = await launchTournamentFixture(
+    tournamentId,
+    fixtureId,
+    overrides
+  );
 
-  for (let i = 0; i < 800; i++) {
+  for (let i = 0; i < 3500; i++) {
     const current = await db.matches.get(matchId);
     if (!current || current.status === 'COMPLETED' || current.status === 'TIED') {
       break;

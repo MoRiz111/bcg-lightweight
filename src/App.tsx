@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, seedInitialDataIfEmpty } from './db/database';
 import {
   adjustBattingOrder,
+  playFirstInnings,
   playFullOver,
   playNextBall,
   selectNextBowler,
@@ -75,11 +76,14 @@ function formatBallChip(ev: BallEvent): { label: string; style: string } {
 export default function App() {
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
   const [isSetupOpen, setIsSetupOpen] = useState(false);
-  const [isTournamentOpen, setIsTournamentOpen] = useState(false);
+  const [seriesHubMode, setSeriesHubMode] = useState<
+    'TOURNAMENT' | 'BILATERAL' | null
+  >(null);
   const [selectedFormat, setSelectedFormat] = useState<MatchFormat>('T20');
   const [activeTab, setActiveTab] = useState<'LIVE' | 'SCORECARD'>('LIVE');
   const [showLineupEditor, setShowLineupEditor] = useState(false);
   const [swapBatterSource, setSwapBatterSource] = useState<string | null>(null);
+  const [isSimmingInnings, setIsSimmingInnings] = useState(false);
 
   const [keeperPromptBowlerId, setKeeperPromptBowlerId] = useState<string | null>(null);
   const [replacementKeeperId, setReplacementKeeperId] = useState<string>('');
@@ -129,21 +133,22 @@ export default function App() {
     [playersList]
   );
 
-  if (!match && isTournamentOpen) {
+  if (!match && seriesHubMode) {
     return (
       <TournamentView
         teams={teamsList}
+        mode={seriesHubMode}
         onPlayFixtureMatch={(matchId) => {
-          setIsTournamentOpen(false);
+          setSeriesHubMode(null);
           setActiveMatchId(matchId);
           setActiveTab('LIVE');
         }}
         onViewMatchScorecard={(matchId) => {
-          setIsTournamentOpen(false);
+          setSeriesHubMode(null);
           setActiveMatchId(matchId);
           setActiveTab('SCORECARD');
         }}
-        onBackHome={() => setIsTournamentOpen(false)}
+        onBackHome={() => setSeriesHubMode(null)}
       />
     );
   }
@@ -206,10 +211,16 @@ export default function App() {
               Start Custom Match (Playing XI & Import)
             </button>
             <button
-              onClick={() => setIsTournamentOpen(true)}
+              onClick={() => setSeriesHubMode('TOURNAMENT')}
               className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-base transition cursor-pointer"
             >
               🏆 Start / View Tournaments
+            </button>
+            <button
+              onClick={() => setSeriesHubMode('BILATERAL')}
+              className="w-full py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-base transition cursor-pointer"
+            >
+              ⚔️ Start / View Bilateral Series
             </button>
           </div>
 
@@ -274,6 +285,10 @@ export default function App() {
   const striker = currentInnings.battingCard[match.state.strikerId];
   const nonStriker = currentInnings.battingCard[match.state.nonStrikerId];
   const bowler = currentInnings.bowlingCard[match.state.currentBowlerId];
+
+  const isBilateralMatch = Boolean(
+    match.fixtureId && match.fixtureId.startsWith('fix_bil_')
+  );
 
   const isBetweenOvers =
     match.status === 'LIVE' && match.state.currentBall === 0;
@@ -352,7 +367,7 @@ export default function App() {
   const overSummaryBowlerName =
     overSummaryBalls[0] && playersMap[overSummaryBalls[0].bowlerId]?.name;
 
-  const recentBalls = [...inningsBalls].slice(-8).reverse();
+  const recentBalls = [...inningsBalls].slice(-12).reverse();
 
   const handleBowlerDropdownChange = async (chosenBowlerId: string) => {
     if (chosenBowlerId === activeKeeperId) {
@@ -389,10 +404,22 @@ export default function App() {
     setSwapBatterSource(null);
   };
 
+  const handleSimRestOfFirstInnings = async () => {
+    if (isSimmingInnings) return;
+    setIsSimmingInnings(true);
+    try {
+      await playFirstInnings(match.id);
+    } finally {
+      setIsSimmingInnings(false);
+    }
+  };
+
   const handleExitMatch = () => {
     const wasTournament = Boolean(match.tournamentId);
     setActiveMatchId(null);
-    if (wasTournament) setIsTournamentOpen(true);
+    if (wasTournament) {
+      setSeriesHubMode(isBilateralMatch ? 'BILATERAL' : 'TOURNAMENT');
+    }
   };
 
   return (
@@ -459,7 +486,11 @@ export default function App() {
           onClick={handleExitMatch}
           className="text-xs px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
         >
-          {match.tournamentId ? '← Back to Tournament' : '← Home'}
+          {match.tournamentId
+            ? isBilateralMatch
+              ? '← Back to Bilateral Series'
+              : '← Back to Tournament'
+            : '← Home'}
         </button>
 
         <div className="flex gap-2">
@@ -613,19 +644,31 @@ export default function App() {
         </div>
 
         {match.status === 'LIVE' ? (
-          <div className="flex gap-2.5">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={() => playNextBall(match.id)}
-              className="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-base cursor-pointer"
+              disabled={isSimmingInnings}
+              className="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-bold text-base cursor-pointer"
             >
               Play Ball
             </button>
             <button
               onClick={() => playFullOver(match.id)}
-              className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm border border-slate-700 cursor-pointer"
+              disabled={isSimmingInnings}
+              className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 font-semibold text-sm border border-slate-700 cursor-pointer"
             >
               Play Over
             </button>
+            {match.state.innings === 1 && !match.state.isSuperOver && (
+              <button
+                onClick={handleSimRestOfFirstInnings}
+                disabled={isSimmingInnings}
+                className="px-3.5 py-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 text-amber-300 font-bold text-xs border border-amber-500/40 cursor-pointer"
+                title="Simulate the remainder of the 1st innings"
+              >
+                {isSimmingInnings ? 'Simming...' : '⏩ Sim 1st Inn'}
+              </button>
+            )}
           </div>
         ) : (
           <div className="text-left sm:text-right space-y-2">
@@ -646,7 +689,9 @@ export default function App() {
                   onClick={handleExitMatch}
                   className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
                 >
-                  Back to Points Table →
+                  {isBilateralMatch
+                    ? 'Back to Series Scoreline →'
+                    : 'Back to Points Table →'}
                 </button>
               ) : (
                 <button
@@ -809,31 +854,52 @@ export default function App() {
             </div>
           </div>
 
+          {/* Recent Deliveries with Over-by-Over Line Separation */}
           {recentBalls.length > 0 && (
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
               <div className="text-xs uppercase text-slate-400 font-semibold">
                 Recent Deliveries
               </div>
-              <div className="divide-y divide-slate-800/70 text-xs">
-                {recentBalls.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className={`py-2 flex items-center justify-between ${
-                      ev.isWicket
-                        ? 'text-rose-400 font-semibold'
-                        : ev.runs === 4 || ev.runs === 6
-                        ? 'text-emerald-400 font-semibold'
-                        : 'text-slate-300'
-                    }`}
-                  >
-                    <span>{ev.commentary}</span>
-                    {ev.drsOverturned && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
-                        DRS SAVED
-                      </span>
-                    )}
-                  </div>
-                ))}
+              <div className="text-xs">
+                {recentBalls.map((ev, idx) => {
+                  const prevEv = idx > 0 ? recentBalls[idx - 1] : null;
+                  const isNewOverBoundary =
+                    prevEv !== null && prevEv.over !== ev.over;
+
+                  return (
+                    <div key={ev.id ?? idx}>
+                      {isNewOverBoundary && (
+                        <div className="my-2 flex items-center gap-2.5">
+                          <div className="flex-1 border-t border-dashed border-slate-700" />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                            End of Over {ev.over + 1}
+                          </span>
+                          <div className="flex-1 border-t border-dashed border-slate-700" />
+                        </div>
+                      )}
+                      <div
+                        className={`py-2 flex items-center justify-between ${
+                          idx > 0 && !isNewOverBoundary
+                            ? 'border-t border-slate-800/70'
+                            : ''
+                        } ${
+                          ev.isWicket
+                            ? 'text-rose-400 font-semibold'
+                            : ev.runs === 4 || ev.runs === 6
+                            ? 'text-emerald-400 font-semibold'
+                            : 'text-slate-300'
+                        }`}
+                      >
+                        <span>{ev.commentary}</span>
+                        {ev.drsOverturned && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
+                            DRS SAVED
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

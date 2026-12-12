@@ -2,10 +2,20 @@ import { useMemo, useState } from 'react';
 import type { Match, Player, Team, Tournament } from '../types/cricket';
 import { TeamLogo } from './TeamLogo';
 
+export interface PlayerMatchPerformance {
+  matchNumber: number;
+  opponentShortName: string;
+  didPlay: boolean;
+  batText: string;
+  bowlText: string;
+  compactLine: string;
+}
+
 export interface TournamentPlayerRecord {
   player: Player;
   team: Team;
   matches: number;
+  matchHistory: PlayerMatchPerformance[];
   batInnings: number;
   runs: number;
   ballsFaced: number;
@@ -34,6 +44,91 @@ export interface TournamentPlayerRecord {
   economy: number;
   bowlAverage: number;
   bowlStrikeRate: number;
+}
+
+export function buildPlayerTournamentHistory(
+  playerId: string,
+  playerTeamId: string,
+  tournament: Tournament,
+  matches: Match[],
+  teams: Record<string, Team>
+): PlayerMatchPerformance[] {
+  const isBilateral = tournament.formatType === 'BILATERAL';
+  const matchById = new Map(matches.map((m) => [m.id, m]));
+  const history: PlayerMatchPerformance[] = [];
+
+  for (const fix of tournament.fixtures) {
+    if (fix.teamAId !== playerTeamId && fix.teamBId !== playerTeamId) continue;
+    if (fix.status !== 'COMPLETED' || !fix.matchId) continue;
+
+    const m = matchById.get(fix.matchId);
+    if (!m) continue;
+
+    const oppTeamId =
+      fix.teamAId === playerTeamId ? fix.teamBId : fix.teamAId;
+    const oppShort = teams[oppTeamId]?.shortName ?? 'OPP';
+
+    const inXI =
+      m.playingXIA.includes(playerId) || m.playingXIB.includes(playerId);
+
+    if (!inXI) {
+      const compactLine = isBilateral
+        ? `Match ${fix.matchNumber} - DNP`
+        : `Match ${fix.matchNumber} (vs ${oppShort}) - DNP`;
+      history.push({
+        matchNumber: fix.matchNumber,
+        opponentShortName: oppShort,
+        didPlay: false,
+        batText: 'DNP',
+        bowlText: '-',
+        compactLine,
+      });
+      continue;
+    }
+
+    const batParts: string[] = [];
+    const bowlParts: string[] = [];
+
+    for (const inn of m.inningsList) {
+      const batCard = inn.battingCard[playerId];
+      if (batCard) {
+        const batIdx = inn.battingOrder.indexOf(playerId);
+        const didBat =
+          batCard.balls > 0 ||
+          batCard.isOut ||
+          (batIdx !== -1 && batIdx <= inn.wickets + 1);
+        if (didBat) {
+          batParts.push(
+            `${batCard.runs}(${batCard.balls})${!batCard.isOut ? '*' : ''}`
+          );
+        }
+      }
+
+      const bowlCard = inn.bowlingCard[playerId];
+      if (bowlCard && bowlCard.ballsBowled > 0) {
+        bowlParts.push(
+          `${bowlCard.wickets}/${bowlCard.runsConceded}(${bowlCard.overs})`
+        );
+      }
+    }
+
+    const batText = batParts.length > 0 ? batParts.join(' & ') : '-';
+    const bowlText = bowlParts.length > 0 ? bowlParts.join(' & ') : '-';
+    const prefix = isBilateral
+      ? `Match ${fix.matchNumber}`
+      : `Match ${fix.matchNumber} (vs ${oppShort})`;
+
+    history.push({
+      matchNumber: fix.matchNumber,
+      opponentShortName: oppShort,
+      didPlay: true,
+      batText,
+      bowlText,
+      compactLine: `${prefix} - ${batText} | ${bowlText}`,
+    });
+  }
+
+  return history;
 }
 
 type StatSortKey =
@@ -103,6 +198,13 @@ export function TournamentStats({
         player: p,
         team,
         matches: 0,
+        matchHistory: buildPlayerTournamentHistory(
+          p.id,
+          p.teamId,
+          tournament,
+          matches,
+          teams
+        ),
         batInnings: 0,
         runs: 0,
         ballsFaced: 0,
@@ -229,7 +331,7 @@ export function TournamentStats({
     }
 
     return Array.from(map.values());
-  }, [tournament.id, tournament.teamIds, matches, players, teams]);
+  }, [tournament, matches, players, teams]);
 
   const sortedRecords = useMemo(() => {
     if (browseMode === 'TEAM_WISE') {
@@ -308,10 +410,65 @@ export function TournamentStats({
               </button>
             </div>
 
+            {/* Match-by-Match Past Performances in this Series / Tournament */}
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <div className="text-xs uppercase tracking-wider font-bold text-purple-300">
+                Match-by-Match Performance ({tournament.name})
+              </div>
+              {inspectedRecord.matchHistory.length === 0 ? (
+                <div className="text-xs text-slate-500">
+                  No completed matches yet for {inspectedRecord.team.shortName}.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-800/80 text-xs">
+                  {inspectedRecord.matchHistory.map((mh) => (
+                    <div
+                      key={mh.matchNumber}
+                      className="py-1.5 flex items-center justify-between gap-2"
+                    >
+                      <span className="font-semibold text-slate-300">
+                        Match {mh.matchNumber}
+                        {tournament.formatType !== 'BILATERAL'
+                          ? ` vs ${mh.opponentShortName}`
+                          : ''}
+                      </span>
+                      {!mh.didPlay ? (
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 font-mono text-[11px]">
+                          DNP
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-2 font-mono">
+                          <span
+                            className={
+                              mh.batText !== '-'
+                                ? 'text-emerald-400 font-bold'
+                                : 'text-slate-500'
+                            }
+                          >
+                            🏏 {mh.batText}
+                          </span>
+                          <span className="text-slate-600">|</span>
+                          <span
+                            className={
+                              mh.bowlText !== '-'
+                                ? 'text-sky-400 font-bold'
+                                : 'text-slate-500'
+                            }
+                          >
+                            ⚾ {mh.bowlText}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Tournament Batting Breakdown */}
             <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-2">
               <div className="text-xs uppercase tracking-wider font-bold text-emerald-400">
-                Tournament Batting
+                Summary Batting
               </div>
               <div className="grid grid-cols-4 gap-2 text-xs">
                 <div>
@@ -378,10 +535,10 @@ export function TournamentStats({
               </div>
             </div>
 
-            {/* Tournament Bowling Breakdown (Overs & Runs Conceded — no redundant Balls Bowled) */}
+            {/* Tournament Bowling Breakdown */}
             <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-2">
               <div className="text-xs uppercase tracking-wider font-bold text-sky-400">
-                Tournament Bowling
+                Summary Bowling
               </div>
               <div className="grid grid-cols-4 gap-2 text-xs">
                 <div>
@@ -542,7 +699,7 @@ export function TournamentStats({
         )}
       </div>
 
-      {/* Stats Table (Overs + Runs Conceded + Wickets + Econ; no redundant Balls Bowled) */}
+      {/* Stats Table: BF & 4s/6s removed; Best Bowling (BB) & Bowling Average (B.AVG) added */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold text-sm text-slate-100">
@@ -560,7 +717,7 @@ export function TournamentStats({
             </span>
           </div>
           <span className="text-[11px] text-slate-400">
-            Click any player for full breakdown
+            Click any player for match-by-match form
           </span>
         </div>
 
@@ -572,14 +729,14 @@ export function TournamentStats({
                 <th className="py-2.5 px-3">Player</th>
                 <th className="py-2.5 px-2 text-right">M</th>
                 <th className="py-2.5 px-2 text-right">Runs</th>
-                <th className="py-2.5 px-2 text-right">BF</th>
                 <th className="py-2.5 px-2 text-right">HS</th>
                 <th className="py-2.5 px-2 text-right">Avg</th>
                 <th className="py-2.5 px-2 text-right">SR</th>
-                <th className="py-2.5 px-2 text-right">4s/6s</th>
                 <th className="py-2.5 px-2 text-right">Ov</th>
                 <th className="py-2.5 px-2 text-right">R</th>
                 <th className="py-2.5 px-2 text-right">Wkts</th>
+                <th className="py-2.5 px-2 text-right">BB</th>
+                <th className="py-2.5 px-2 text-right">B.Avg</th>
                 <th className="py-2.5 px-3 text-right">Econ</th>
               </tr>
             </thead>
@@ -617,9 +774,6 @@ export function TournamentStats({
                     <td className="py-2.5 px-2 text-right font-bold text-emerald-400">
                       {rec.runs}
                     </td>
-                    <td className="py-2.5 px-2 text-right text-slate-300">
-                      {rec.ballsFaced}
-                    </td>
                     <td className="py-2.5 px-2 text-right text-slate-200">
                       {rec.highest}
                       {rec.highestNotOut ? '*' : ''}
@@ -630,9 +784,6 @@ export function TournamentStats({
                     <td className="py-2.5 px-2 text-right text-slate-300">
                       {rec.ballsFaced > 0 ? rec.strikeRate : '-'}
                     </td>
-                    <td className="py-2.5 px-2 text-right text-slate-400">
-                      {rec.fours}/{rec.sixes}
-                    </td>
                     <td className="py-2.5 px-2 text-right text-slate-300">
                       {rec.oversDisplay}
                     </td>
@@ -641,6 +792,14 @@ export function TournamentStats({
                     </td>
                     <td className="py-2.5 px-2 text-right font-bold text-sky-400">
                       {rec.wickets}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono text-slate-200">
+                      {rec.bowlInnings > 0
+                        ? `${rec.bestWickets}/${rec.bestRuns}`
+                        : '-'}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-slate-300">
+                      {rec.wickets > 0 ? rec.bowlAverage : '-'}
                     </td>
                     <td className="py-2.5 px-3 text-right text-slate-300">
                       {rec.ballsBowled > 0 ? rec.economy.toFixed(2) : '-'}

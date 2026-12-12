@@ -10,14 +10,11 @@ import type {
 } from '../types/cricket';
 import { rollBallOutcome, rollDrsOverturn } from './probabilities';
 
-// Extract trailing numeric index from IDs like "ind_2", "rcb_11" so natural squad order is preserved
 function getSquadIndex(playerId: string): number {
   const match = playerId.match(/_(\d+)$/);
   return match ? parseInt(match[1], 10) : 999;
 }
 
-// Sort a chosen Playing XI into realistic batting order:
-// Top/Middle Order: BATTER & WICKETKEEPER -> Lower-Middle: ALL_ROUNDER -> Tail End (8-11): BOWLER
 export function sortRealisticBattingOrder(xi: Player[]): Player[] {
   const rolePriority: Record<Player['role'], number> = {
     BATTER: 1,
@@ -33,12 +30,10 @@ export function sortRealisticBattingOrder(xi: Player[]): Player[] {
   });
 }
 
-// Picks a balanced 11-player XI (1+ WK, 4-5 Bowlers, 5-6 Batters/WK + All-Rounders, <=4 Overseas for IPL)
 export function buildBalancedPlayingXI(
   squad: Player[],
   isIplTeam: boolean
 ): Player[] {
-  // Deduplicate squad by both ID and player name first
   const uniqueSquad: Player[] = [];
   const seenIds = new Set<string>();
   const seenNames = new Set<string>();
@@ -83,7 +78,6 @@ export function buildBalancedPlayingXI(
   const allRounders = uniqueSquad.filter((p) => p.role === 'ALL_ROUNDER');
   const bowlers = uniqueSquad.filter((p) => p.role === 'BOWLER');
 
-  // 1. Compulsory: At least 1 Wicketkeeper
   for (const wk of keepers) {
     if (canPick(wk)) {
       pick(wk);
@@ -91,7 +85,6 @@ export function buildBalancedPlayingXI(
     }
   }
 
-  // 2. Specialist Bowlers: pick 4 pure bowlers (or 5 if few all-rounders exist)
   const targetBowlers = allRounders.length >= 2 ? 4 : 5;
   let pickedBowlers = 0;
   for (const bowl of bowlers) {
@@ -102,7 +95,6 @@ export function buildBalancedPlayingXI(
     }
   }
 
-  // 3. Batters (including secondary WK-batters): fill up to 5-6 total batters+keepers
   const targetBattersAndKeepers = 5;
   for (const bat of [...batters, ...keepers]) {
     const currentBatWkCount = selected.filter(
@@ -114,7 +106,6 @@ export function buildBalancedPlayingXI(
     }
   }
 
-  // 4. All-Rounders: fill remaining middle-order / 5th-6th bowling slots
   for (const ar of allRounders) {
     if (selected.length >= 11) break;
     if (canPick(ar)) {
@@ -122,7 +113,6 @@ export function buildBalancedPlayingXI(
     }
   }
 
-  // 5. Fallback fill if any role bucket was short
   for (const p of [...batters, ...allRounders, ...bowlers, ...keepers]) {
     if (selected.length >= 11) break;
     if (canPick(p)) {
@@ -196,6 +186,10 @@ function buildInnings(
   };
 }
 
+// Organic, realistic bowler rotation:
+// - Keeps opening pair together for Overs 1 & 2
+// - Continues active spell ~65% of the time (creating varied 1, 2, or 3-over spells instead of rigid 2-over blocks)
+// - Otherwise rotates using weighted randomness across BOWLERs & ALL_ROUNDERs so over splits vary naturally (e.g. 4,4,4,3,3,2 or 4,4,3,3,3,2,1)
 export async function getNextSpellBowler(
   match: Match,
   justFinishedBowlerId: string,
@@ -224,12 +218,9 @@ export async function getNextSpellBowler(
     return Math.floor(card.ballsBowled / 6) < maxOvers;
   };
 
+  // Over 2 always starts with the designated 2nd opening bowler if eligible
   if (match.state.currentOver === 1 && isEligible(openingPair?.[1])) {
     return openingPair[1];
-  }
-
-  if (isEligible(otherEndBowlerId)) {
-    return otherEndBowlerId;
   }
 
   const allPlayers = await db.players.toArray();
@@ -239,23 +230,51 @@ export async function getNextSpellBowler(
     isEligible(b.playerId)
   );
 
-  // Prefer specialist BOWLERS first, then ALL_ROUNDERS
-  const pureBowlers = eligibleCards.filter(
-    (b) => playerMap.get(b.playerId)?.role === 'BOWLER'
-  );
-  const allRounders = eligibleCards.filter(
-    (b) => playerMap.get(b.playerId)?.role === 'ALL_ROUNDER'
-  );
+  if (eligibleCards.length === 0) return justFinishedBowlerId;
 
-  const pool =
-    pureBowlers.length > 0
-      ? pureBowlers
-      : allRounders.length > 0
-      ? allRounders
-      : eligibleCards;
+  const primaryPool = eligibleCards.filter((b) => {
+    const role = playerMap.get(b.playerId)?.role;
+    return role === 'BOWLER' || role === 'ALL_ROUNDER';
+  });
 
-  if (pool.length === 0) return justFinishedBowlerId;
-  return pool[Math.floor(Math.random() * pool.length)].playerId;
+  const pool = primaryPool.length > 0 ? primaryPool : eligibleCards;
+
+  // Continue the other-end spell partner ~65% of the time (creates varied 1-, 2-, and 3-over spells)
+  if (
+    isEligible(otherEndBowlerId) &&
+    pool.some((b) => b.playerId === otherEndBowlerId) &&
+    Math.random() < 0.65
+  ) {
+    return otherEndBowlerId;
+  }
+
+  // Weighted random pick across eligible bowlers & all-rounders
+  const weighted = pool.map((b) => {
+    const profile = playerMap.get(b.playerId);
+    const oversBowled = Math.floor(b.ballsBowled / 6);
+
+    // Pure bowlers get higher base weight than all-rounders
+    let weight = profile?.role === 'BOWLER' ? 3.2 : 1.5;
+
+    // Slight boost for bowlers with wickets or fresh spells, plus random variance
+    if (b.wickets > 0) weight += b.wickets * 0.6;
+    if (oversBowled === 0) weight += 0.9;
+    if (oversBowled >= maxOvers - 1) weight *= 0.85;
+
+    // Random multiplier so over distribution varies naturally every innings
+    weight *= 0.5 + Math.random() * 1.25;
+
+    return { playerId: b.playerId, weight };
+  });
+
+  const totalWeight = weighted.reduce((sum, w) => sum + w.weight, 0);
+  let r = Math.random() * totalWeight;
+  for (const item of weighted) {
+    r -= item.weight;
+    if (r <= 0) return item.playerId;
+  }
+
+  return weighted[weighted.length - 1].playerId;
 }
 
 export function getSuggestedNextBowler(match: Match): string {
@@ -276,7 +295,7 @@ export function getSuggestedNextBowler(match: Match): string {
   );
 
   if (eligible.length === 0) return match.state.currentBowlerId;
-  return eligible[0].playerId;
+  return eligible[Math.floor(Math.random() * eligible.length)].playerId;
 }
 
 export async function selectNextBowler(
@@ -413,13 +432,29 @@ export async function startQuickMatch(
   const isTeamBIpl =
     teamBObj?.category === 'IPL' || teamBId.startsWith('ipl_');
 
-  const teamAPlayers = options?.playingXIA
-    ? options.playingXIA.map((id) => allA.find((p) => p.id === id)!)
-    : buildBalancedPlayingXI(allA, isTeamAIpl);
+  const resolvedManualA =
+    options?.playingXIA && options.playingXIA.length === 11
+      ? options.playingXIA
+          .map((id) => allA.find((p) => p.id === id))
+          .filter((p): p is Player => Boolean(p))
+      : [];
 
-  const teamBPlayers = options?.playingXIB
-    ? options.playingXIB.map((id) => allB.find((p) => p.id === id)!)
-    : buildBalancedPlayingXI(allB, isTeamBIpl);
+  const resolvedManualB =
+    options?.playingXIB && options.playingXIB.length === 11
+      ? options.playingXIB
+          .map((id) => allB.find((p) => p.id === id))
+          .filter((p): p is Player => Boolean(p))
+      : [];
+
+  const teamAPlayers =
+    resolvedManualA.length === 11
+      ? resolvedManualA
+      : buildBalancedPlayingXI(allA, isTeamAIpl);
+
+  const teamBPlayers =
+    resolvedManualB.length === 11
+      ? resolvedManualB
+      : buildBalancedPlayingXI(allB, isTeamBIpl);
 
   const openingBowlersA =
     options?.openingBowlersA ?? getDefaultOpeningPair(teamAPlayers);
@@ -866,6 +901,39 @@ export async function playFullOver(matchId: string): Promise<void> {
       current.status !== 'LIVE' ||
       current.state.currentOver !== startOver ||
       current.state.innings !== startInnings
+    ) {
+      break;
+    }
+    await playNextBall(matchId);
+  }
+}
+
+export async function playFirstInnings(matchId: string): Promise<void> {
+  const initial = await db.matches.get(matchId);
+  if (!initial || initial.status !== 'LIVE' || initial.state.innings !== 1) {
+    return;
+  }
+
+  for (let i = 0; i < 1000; i++) {
+    const current = await db.matches.get(matchId);
+    if (
+      !current ||
+      current.status !== 'LIVE' ||
+      current.state.innings !== 1
+    ) {
+      break;
+    }
+    await playNextBall(matchId);
+  }
+}
+
+export async function playEntireMatch(matchId: string): Promise<void> {
+  for (let i = 0; i < 3500; i++) {
+    const current = await db.matches.get(matchId);
+    if (
+      !current ||
+      current.status === 'COMPLETED' ||
+      current.status === 'TIED'
     ) {
       break;
     }

@@ -1,16 +1,38 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createEmptyPlayer, db } from '../db/database';
 import {
   buildBalancedPlayingXI,
+  playEntireMatch,
+  playFirstInnings,
   startQuickMatch,
 } from '../engine/matchEngine';
-import type { MatchFormat, Player, Team } from '../types/cricket';
+import type { FixtureLineupOverrides } from '../engine/tournamentEngine';
+import type { Match, MatchFormat, Player, Team, Tournament } from '../types/cricket';
 import { TeamLogo } from './TeamLogo';
+import {
+  buildPlayerTournamentHistory,
+  type PlayerMatchPerformance,
+} from './TournamentStats';
+
+export interface FixtureSetupContext {
+  title: string;
+  teamAId: string;
+  teamBId: string;
+  format: MatchFormat;
+  tournament: Tournament;
+  tournamentMatches: Match[];
+  isKnockout?: boolean;
+  allowGroupTie?: boolean;
+  onSimFirstInningsWithXI: (overrides: FixtureLineupOverrides) => Promise<void>;
+  onQuickSimWithXI: (overrides: FixtureLineupOverrides) => Promise<void>;
+  onStartLiveWithXI: (overrides: FixtureLineupOverrides) => Promise<void>;
+}
 
 interface MatchSetupProps {
   teams: Team[];
   players: Player[];
   defaultFormat: MatchFormat;
+  fixtureContext?: FixtureSetupContext;
   onMatchStarted: (matchId: string) => void;
   onCancel: () => void;
 }
@@ -37,18 +59,30 @@ export function MatchSetup({
   teams,
   players,
   defaultFormat,
+  fixtureContext,
   onMatchStarted,
   onCancel,
 }: MatchSetupProps) {
-  const [format, setFormat] = useState<MatchFormat>(defaultFormat);
-  const [teamAId, setTeamAId] = useState<string>(teams[0]?.id ?? '');
+  const isFixtureMode = Boolean(fixtureContext);
+
+  const [format, setFormat] = useState<MatchFormat>(
+    fixtureContext?.format ?? defaultFormat
+  );
+  const [teamAId, setTeamAId] = useState<string>(
+    fixtureContext?.teamAId ?? teams[0]?.id ?? ''
+  );
   const [teamBId, setTeamBId] = useState<string>(
-    teams[1]?.id ?? teams[0]?.id ?? ''
+    fixtureContext?.teamBId ?? teams[1]?.id ?? teams[0]?.id ?? ''
   );
 
-  // Toss state
+  // Toggle for showing previous match performances inline across the entire Playing XI & bench
+  const [showAllMatchForm, setShowAllMatchForm] = useState<boolean>(false);
+  // Individual bench player form preview ID
+  const [inspectedBenchPlayerId, setInspectedBenchPlayerId] = useState<string | null>(null);
+
   const [tossSummary, setTossSummary] = useState<string | null>(null);
   const [isFlippingToss, setIsFlippingToss] = useState(false);
+  const [simActionLabel, setSimActionLabel] = useState<string | null>(null);
 
   const [xiA, setXiA] = useState<string[]>([]);
   const [xiB, setXiB] = useState<string[]>([]);
@@ -58,6 +92,8 @@ export function MatchSetup({
   const [keeperA, setKeeperA] = useState<string>('');
   const [keeperB, setKeeperB] = useState<string>('');
 
+  const skipNextResetRef = useRef(false);
+
   const [selectedActionPlayerA, setSelectedActionPlayerA] = useState<string | null>(null);
   const [swapSourceA, setSwapSourceA] = useState<string | null>(null);
 
@@ -66,15 +102,28 @@ export function MatchSetup({
 
   const [superOverMode, setSuperOverMode] = useState<
     'NONE' | 'SINGLE' | 'INFINITE'
-  >(defaultFormat === 'TEST' ? 'NONE' : 'SINGLE');
+  >(
+    (fixtureContext?.format ?? defaultFormat) === 'TEST'
+      ? 'NONE'
+      : fixtureContext?.isKnockout
+      ? 'INFINITE'
+      : fixtureContext?.allowGroupTie
+      ? 'NONE'
+      : 'SINGLE'
+  );
 
   const [showImport, setShowImport] = useState(false);
   const [jsonInput, setJsonInput] = useState(SAMPLE_JSON_TEMPLATE);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
 
-  const teamAObj = teams.find((t) => t.id === teamAId);
-  const teamBObj = teams.find((t) => t.id === teamBId);
+  const teamsMap = useMemo(
+    () => Object.fromEntries(teams.map((t) => [t.id, t])),
+    [teams]
+  );
+
+  const teamAObj = teamsMap[teamAId];
+  const teamBObj = teamsMap[teamBId];
 
   const isTeamAIpl =
     teamAObj?.category === 'IPL' || teamAId.startsWith('ipl_');
@@ -84,7 +133,25 @@ export function MatchSetup({
   const squadA = players.filter((p) => p.teamId === teamAId);
   const squadB = players.filter((p) => p.teamId === teamBId);
 
-  // Format-aware Captain, Vice-Captain & Wicketkeeper resolution
+  const playerFormMap = useMemo(() => {
+    const map = new Map<string, PlayerMatchPerformance[]>();
+    if (!fixtureContext) return map;
+
+    for (const p of [...squadA, ...squadB]) {
+      map.set(
+        p.id,
+        buildPlayerTournamentHistory(
+          p.id,
+          p.teamId,
+          fixtureContext.tournament,
+          fixtureContext.tournamentMatches,
+          teamsMap
+        )
+      );
+    }
+    return map;
+  }, [fixtureContext, squadA, squadB, teamsMap]);
+
   const getLeadershipForFormat = (team: Team | undefined, squad: Player[]) => {
     const fmtLeader = team?.formatLeadership?.[format];
     const capId =
@@ -127,6 +194,8 @@ export function MatchSetup({
   };
 
   useEffect(() => {
+    if (skipNextResetRef.current) return;
+    if (squadA.length === 0) return;
     const { xiIds, b1, b2, wk } = initDefaultsForSquad(
       squadA,
       isTeamAIpl,
@@ -137,9 +206,14 @@ export function MatchSetup({
     setKeeperA(wk);
     setSelectedActionPlayerA(null);
     setSwapSourceA(null);
-  }, [teamAId, format, players.length]);
+  }, [teamAId, players.length]);
 
   useEffect(() => {
+    if (skipNextResetRef.current) {
+      skipNextResetRef.current = false;
+      return;
+    }
+    if (squadB.length === 0) return;
     const { xiIds, b1, b2, wk } = initDefaultsForSquad(
       squadB,
       isTeamBIpl,
@@ -150,9 +224,33 @@ export function MatchSetup({
     setKeeperB(wk);
     setSelectedActionPlayerB(null);
     setSwapSourceB(null);
-  }, [teamBId, format, players.length]);
+  }, [teamBId, players.length]);
 
-  // Simulate coin toss: randomly selects winner and decision (Bat or Bowl), and swaps Team A / Team B automatically so Team A always bats first
+  const swapBothSidesPreservingXIs = () => {
+    skipNextResetRef.current = true;
+    const prevTeamA = teamAId;
+    const prevTeamB = teamBId;
+    const prevXiA = [...xiA];
+    const prevXiB = [...xiB];
+    const prevBowlersA: [string, string] = [...openBowlersA];
+    const prevBowlersB: [string, string] = [...openBowlersB];
+    const prevKeeperA = keeperA;
+    const prevKeeperB = keeperB;
+
+    setTeamAId(prevTeamB);
+    setTeamBId(prevTeamA);
+    setXiA(prevXiB);
+    setXiB(prevXiA);
+    setOpenBowlersA(prevBowlersB);
+    setOpenBowlersB(prevBowlersA);
+    setKeeperA(prevKeeperB);
+    setKeeperB(prevKeeperA);
+    setSelectedActionPlayerA(null);
+    setSelectedActionPlayerB(null);
+    setSwapSourceA(null);
+    setSwapSourceB(null);
+  };
+
   const handleSimulateToss = () => {
     if (!teamAObj || !teamBObj || teamAId === teamBId) return;
     setIsFlippingToss(true);
@@ -166,17 +264,24 @@ export function MatchSetup({
         (!winnerIsA && decision === 'BAT');
 
       if (shouldSwapSides) {
-        const prevA = teamAId;
-        const prevB = teamBId;
-        setTeamAId(prevB);
-        setTeamBId(prevA);
+        swapBothSidesPreservingXIs();
       }
 
       setTossSummary(
         `🪙 ${winner.name} won the toss and elected to ${decision.toLowerCase()} first!`
       );
       setIsFlippingToss(false);
-    }, 250);
+    }, 200);
+  };
+
+  const handleSwapBatBowlOrder = () => {
+    if (teamAId === teamBId) return;
+    const nextBatFirst = teamBObj?.name ?? 'Team B';
+    const nextBowlFirst = teamAObj?.name ?? 'Team A';
+    swapBothSidesPreservingXIs();
+    setTossSummary(
+      `🪙 ${nextBatFirst} to bat first against ${nextBowlFirst}`
+    );
   };
 
   const countOverseasInXI = (squad: Player[], xiIds: string[]) =>
@@ -274,7 +379,9 @@ export function MatchSetup({
         await db.players.bulkAdd(newPlayers);
       });
 
-      setTeamBId(teamId);
+      if (!isFixtureMode) {
+        setTeamBId(teamId);
+      }
       setImportSuccess(`Imported ${newTeam.name} (${newPlayers.length} players)!`);
       setShowImport(false);
     } catch (err) {
@@ -287,29 +394,34 @@ export function MatchSetup({
   const validOverseasA = !isTeamAIpl || overseasCountA <= 4;
   const validOverseasB = !isTeamBIpl || overseasCountB <= 4;
 
-  const handleLaunchMatch = async () => {
-    if (
-      xiA.length !== 11 ||
-      xiB.length !== 11 ||
-      teamAId === teamBId ||
-      !validOverseasA ||
-      !validOverseasB
-    ) {
-      return;
-    }
-
+  const buildOverridesPayload = (): FixtureLineupOverrides => {
     const validB1A = xiA.includes(openBowlersA[0]) ? openBowlersA[0] : xiA[10];
     const validB2A = xiA.includes(openBowlersA[1]) ? openBowlersA[1] : xiA[9];
     const validB1B = xiB.includes(openBowlersB[0]) ? openBowlersB[0] : xiB[10];
     const validB2B = xiB.includes(openBowlersB[1]) ? openBowlersB[1] : xiB[9];
 
-    const matchId = await startQuickMatch(teamAId, teamBId, format, {
-      playingXIA: xiA,
-      playingXIB: xiB,
+    return {
+      batFirstTeamId: teamAId,
+      bowlFirstTeamId: teamBId,
+      playingXIA: [...xiA],
+      playingXIB: [...xiB],
       openingBowlersA: [validB1A, validB2A],
       openingBowlersB: [validB1B, validB2B],
       wicketkeeperAId: xiA.includes(keeperA) ? keeperA : xiA[2],
       wicketkeeperBId: xiB.includes(keeperB) ? keeperB : xiB[2],
+      tossSummary: tossSummary ?? undefined,
+    };
+  };
+
+  const createConfiguredCustomMatch = async (): Promise<string> => {
+    const overrides = buildOverridesPayload();
+    const matchId = await startQuickMatch(teamAId, teamBId, format, {
+      playingXIA: overrides.playingXIA,
+      playingXIB: overrides.playingXIB,
+      openingBowlersA: overrides.openingBowlersA,
+      openingBowlersB: overrides.openingBowlersB,
+      wicketkeeperAId: overrides.wicketkeeperAId,
+      wicketkeeperBId: overrides.wicketkeeperBId,
       allowSuperOver: superOverMode !== 'NONE',
       infiniteSuperOvers: superOverMode === 'INFINITE',
     });
@@ -317,9 +429,79 @@ export function MatchSetup({
     if (tossSummary) {
       await db.matches.update(matchId, { tossSummary });
     }
+    return matchId;
+  };
 
+  const handleLaunchLiveMatch = async () => {
+    if (!valid || simActionLabel) return;
+    if (fixtureContext) {
+      await fixtureContext.onStartLiveWithXI(buildOverridesPayload());
+      return;
+    }
+    const matchId = await createConfiguredCustomMatch();
     onMatchStarted(matchId);
   };
+
+  const handleSimFirstInnings = async () => {
+    if (!valid || simActionLabel) return;
+    setSimActionLabel('Simulating 1st Innings...');
+    try {
+      if (fixtureContext) {
+        await fixtureContext.onSimFirstInningsWithXI(buildOverridesPayload());
+        return;
+      }
+      const matchId = await createConfiguredCustomMatch();
+      await playFirstInnings(matchId);
+      onMatchStarted(matchId);
+    } finally {
+      setSimActionLabel(null);
+    }
+  };
+
+  const handleSimEntireMatch = async () => {
+    if (!valid || simActionLabel) return;
+    setSimActionLabel('Simulating Entire Match...');
+    try {
+      if (fixtureContext) {
+        await fixtureContext.onQuickSimWithXI(buildOverridesPayload());
+        return;
+      }
+      const matchId = await createConfiguredCustomMatch();
+      await playEntireMatch(matchId);
+      onMatchStarted(matchId);
+    } finally {
+      setSimActionLabel(null);
+    }
+  };
+
+  const renderPlayerFormBadges = (playerId: string, indent = true) => {
+    const history = playerFormMap.get(playerId);
+    if (!history || history.length === 0) return null;
+
+    return (
+      <div className={`flex flex-wrap gap-1 mt-1.5 ${indent ? 'pl-6' : ''}`}>
+        {history.map((h) => (
+          <span
+            key={h.matchNumber}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+              !h.didPlay
+                ? 'bg-slate-900 text-slate-500 border border-slate-800'
+                : 'bg-slate-950 text-slate-200 border border-slate-700/80'
+            }`}
+          >
+            {h.compactLine}
+          </span>
+        ))}
+      </div>
+    );
+  };
+
+  const hasAnyPreviousMatches = useMemo(() => {
+    for (const arr of playerFormMap.values()) {
+      if (arr.length > 0) return true;
+    }
+    return false;
+  }, [playerFormMap]);
 
   const renderSquadColumn = (
     label: string,
@@ -380,31 +562,37 @@ export function MatchSetup({
               <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block">
                 {label}
               </span>
-              <select
-                value={teamId}
-                onChange={(e) => {
-                  onChangeTeam(e.target.value);
-                  setTossSummary(null);
-                }}
-                className="mt-0.5 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-bold text-white max-w-[200px]"
-              >
-                {iplTeams.length > 0 && (
-                  <optgroup label="IPL Franchises (22-Man Squads)">
-                    {iplTeams.map((t) => (
+              {isFixtureMode ? (
+                <div className="mt-0.5 text-sm font-extrabold text-white">
+                  {teamObj?.name} ({teamObj?.shortName})
+                </div>
+              ) : (
+                <select
+                  value={teamId}
+                  onChange={(e) => {
+                    onChangeTeam(e.target.value);
+                    setTossSummary(null);
+                  }}
+                  className="mt-0.5 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-bold text-white max-w-[200px]"
+                >
+                  {iplTeams.length > 0 && (
+                    <optgroup label="IPL Franchises (22-Man Squads)">
+                      {iplTeams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({t.shortName})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="International Teams">
+                    {internationalTeams.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name} ({t.shortName})
                       </option>
                     ))}
                   </optgroup>
-                )}
-                <optgroup label="International Teams">
-                  {internationalTeams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.shortName})
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
+                </select>
+              )}
             </div>
           </div>
 
@@ -449,7 +637,11 @@ export function MatchSetup({
             </div>
           ) : (
             <>
-              <span>Click player to Swap, Set Bowler, or Keeper</span>
+              <span>
+                {isFixtureMode && hasAnyPreviousMatches
+                  ? 'Click player for Swap, Bowler, Keeper & Past Form'
+                  : 'Click player to Swap, Set Bowler, or Keeper'}
+              </span>
               <span>C • VC • 🧤 • ⚾1/2</span>
             </>
           )}
@@ -467,12 +659,13 @@ export function MatchSetup({
             const isFormatVC = leadership.vcId === id;
             const isActionOpen = actionPlayerId === id;
             const isSwapSource = swapSourceId === id;
+            const playerHistory = playerFormMap.get(id) ?? [];
 
             return (
               <div key={id} className="transition">
                 <div
                   onClick={() => handlePlayerRowClick(id)}
-                  className={`px-3 py-2.5 flex items-center justify-between text-xs cursor-pointer ${
+                  className={`px-3 py-2.5 cursor-pointer ${
                     isSwapSource
                       ? 'bg-amber-500/20 border-l-2 border-amber-400'
                       : swapSourceId
@@ -484,137 +677,178 @@ export function MatchSetup({
                       : 'hover:bg-slate-900'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="w-5 text-slate-500 font-mono font-bold">
-                      {idx + 1}.
-                    </span>
-                    <span
-                      className={`font-semibold ${
-                        p.isOverseas ? 'text-sky-200' : 'text-slate-100'
-                      }`}
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="w-5 text-slate-500 font-mono font-bold">
+                        {idx + 1}.
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          p.isOverseas ? 'text-sky-200' : 'text-slate-100'
+                        }`}
+                      >
+                        {p.name}
+                      </span>
+
+                      {p.isOverseas && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-300 border border-sky-500/40 text-[10px] font-bold">
+                          ✈ OS
+                        </span>
+                      )}
+
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
+                        {p.role === 'ALL_ROUNDER'
+                          ? 'AR'
+                          : p.role === 'WICKETKEEPER'
+                          ? 'WK'
+                          : p.role === 'BOWLER'
+                          ? 'BOWL'
+                          : 'BAT'}
+                        {p.bowlingStyle ? ` • ${p.bowlingStyle}` : ''}
+                      </span>
+
+                      {isFormatCaptain && (
+                        <span
+                          className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[10px] font-bold"
+                          title={`${format} Captain`}
+                        >
+                          C
+                        </span>
+                      )}
+                      {isFormatVC && (
+                        <span
+                          className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 border border-amber-500/30 text-[10px] font-bold"
+                          title={`${format} Vice-Captain`}
+                        >
+                          VC
+                        </span>
+                      )}
+                      {isKeeper && (
+                        <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
+                          🧤 WK
+                        </span>
+                      )}
+                      {isB1 && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
+                          ⚾1
+                        </span>
+                      )}
+                      {isB2 && (
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold">
+                          ⚾2
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        togglePlayerInXI(
+                          id,
+                          squad,
+                          selectedXI,
+                          setSelectedXI,
+                          enforceMax4Overseas
+                        );
+                      }}
+                      className="ml-2 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 cursor-pointer"
+                      title="Drop to bench"
                     >
-                      {p.name}
-                    </span>
-
-                    {p.isOverseas && (
-                      <span className="px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-300 border border-sky-500/40 text-[10px] font-bold">
-                        ✈ OS
-                      </span>
-                    )}
-
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
-                      {p.role === 'ALL_ROUNDER'
-                        ? 'AR'
-                        : p.role === 'WICKETKEEPER'
-                        ? 'WK'
-                        : p.role === 'BOWLER'
-                        ? 'BOWL'
-                        : 'BAT'}
-                      {p.bowlingStyle ? ` • ${p.bowlingStyle}` : ''}
-                    </span>
-
-                    {isFormatCaptain && (
-                      <span
-                        className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[10px] font-bold"
-                        title={`${format} Captain`}
-                      >
-                        C
-                      </span>
-                    )}
-                    {isFormatVC && (
-                      <span
-                        className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 border border-amber-500/30 text-[10px] font-bold"
-                        title={`${format} Vice-Captain`}
-                      >
-                        VC
-                      </span>
-                    )}
-                    {isKeeper && (
-                      <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
-                        🧤 WK
-                      </span>
-                    )}
-                    {isB1 && (
-                      <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
-                        ⚾1
-                      </span>
-                    )}
-                    {isB2 && (
-                      <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold">
-                        ⚾2
-                      </span>
-                    )}
+                      ✕
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      togglePlayerInXI(
-                        id,
-                        squad,
-                        selectedXI,
-                        setSelectedXI,
-                        enforceMax4Overseas
-                      );
-                    }}
-                    className="ml-2 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 cursor-pointer"
-                    title="Drop to bench"
-                  >
-                    ✕
-                  </button>
+                  {/* Shown inline across the whole XI only when the global toggle is ON */}
+                  {showAllMatchForm && renderPlayerFormBadges(id, true)}
                 </div>
 
+                {/* Expanded Action Drawer when clicking an individual player card */}
                 {isActionOpen && !swapSourceId && (
-                  <div className="px-3 py-2 bg-slate-900 border-t border-slate-800 flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSwapSourceId(id);
-                        setActionPlayerId(null);
-                      }}
-                      className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-semibold cursor-pointer"
-                    >
-                      ⇄ Swap Position
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextB2 =
-                          openBowlers[1] === id ? openBowlers[0] : openBowlers[1];
-                        setOpenBowlers([id, nextB2]);
-                        setActionPlayerId(null);
-                      }}
-                      className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-[11px] font-semibold cursor-pointer"
-                    >
-                      ⚾1 Set 1st Bowler
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextB1 =
-                          openBowlers[0] === id ? openBowlers[1] : openBowlers[0];
-                        setOpenBowlers([nextB1, id]);
-                        setActionPlayerId(null);
-                      }}
-                      className="px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] font-semibold cursor-pointer"
-                    >
-                      ⚾2 Set 2nd Bowler
-                    </button>
-
-                    {p.role === 'WICKETKEEPER' && (
+                  <div className="px-3 py-2.5 bg-slate-900 border-t border-slate-800 space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveKeeperId(id);
+                          setSwapSourceId(id);
                           setActionPlayerId(null);
                         }}
-                        className="px-2.5 py-1 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 text-[11px] font-semibold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-semibold cursor-pointer"
                       >
-                        🧤 Assign Wicketkeeper
+                        ⇄ Swap Position
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextB2 =
+                            openBowlers[1] === id
+                              ? openBowlers[0]
+                              : openBowlers[1];
+                          setOpenBowlers([id, nextB2]);
+                          setActionPlayerId(null);
+                        }}
+                        className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-[11px] font-semibold cursor-pointer"
+                      >
+                        ⚾1 Set 1st Bowler
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextB1 =
+                            openBowlers[0] === id
+                              ? openBowlers[1]
+                              : openBowlers[0];
+                          setOpenBowlers([nextB1, id]);
+                          setActionPlayerId(null);
+                        }}
+                        className="px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] font-semibold cursor-pointer"
+                      >
+                        ⚾2 Set 2nd Bowler
+                      </button>
+
+                      {p.role === 'WICKETKEEPER' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveKeeperId(id);
+                            setActionPlayerId(null);
+                          }}
+                          className="px-2.5 py-1 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 text-[11px] font-semibold cursor-pointer"
+                        >
+                          🧤 Assign Wicketkeeper
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Individual Player Previous Match Performances inside the clicked drawer */}
+                    {isFixtureMode && (
+                      <div className="pt-2 border-t border-slate-800/80 space-y-1">
+                        <div className="text-[10px] uppercase tracking-wider text-purple-300 font-bold">
+                          Previous Match Performances
+                        </div>
+                        {playerHistory.length === 0 ? (
+                          <div className="text-[11px] text-slate-500">
+                            No completed matches yet in this series/tournament.
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {playerHistory.map((h) => (
+                              <span
+                                key={h.matchNumber}
+                                className={`px-2 py-0.5 rounded text-[11px] font-mono ${
+                                  !h.didPlay
+                                    ? 'bg-slate-950 text-slate-500 border border-slate-800'
+                                    : 'bg-slate-950 text-slate-200 border border-slate-700'
+                                }`}
+                              >
+                                {h.compactLine}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -623,6 +857,7 @@ export function MatchSetup({
           })}
         </div>
 
+        {/* Squad Bench */}
         {squad.length > selectedXI.length && (
           <div className="space-y-1.5">
             <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold flex items-center justify-between">
@@ -640,38 +875,79 @@ export function MatchSetup({
                   const overseasBlocked =
                     enforceMax4Overseas && p.isOverseas && overseasCount >= 4;
                   const isDisabled = selectedXI.length >= 11 || overseasBlocked;
+                  const history = playerFormMap.get(p.id) ?? [];
+                  const isBenchFormShown =
+                    showAllMatchForm || inspectedBenchPlayerId === p.id;
 
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      type="button"
-                      onClick={() =>
-                        togglePlayerInXI(
-                          p.id,
-                          squad,
-                          selectedXI,
-                          setSelectedXI,
-                          enforceMax4Overseas
-                        )
-                      }
-                      disabled={isDisabled}
-                      className={`px-2.5 py-1.5 rounded-lg border text-xs disabled:opacity-40 cursor-pointer ${
+                      className={`rounded-lg border text-xs ${
                         p.isOverseas
-                          ? 'bg-sky-950/40 hover:bg-sky-900/50 border-sky-800/70 text-sky-200'
-                          : 'bg-slate-950 hover:bg-slate-800 border-slate-800 text-slate-300'
-                      }`}
+                          ? 'bg-sky-950/40 border-sky-800/70 text-sky-200'
+                          : 'bg-slate-950 border-slate-800 text-slate-300'
+                      } ${isBenchFormShown && history.length > 0 ? 'w-full p-2' : ''}`}
                     >
-                      + {p.name}{' '}
-                      {p.isOverseas && (
-                        <span className="text-[10px] font-bold text-sky-400">
-                          [✈ OS]
-                        </span>
-                      )}{' '}
-                      <span className="text-slate-500">
-                        ({p.role === 'ALL_ROUNDER' ? 'AR' : p.role.slice(0, 3)}
-                        {p.bowlingStyle ? `/${p.bowlingStyle}` : ''})
-                      </span>
-                    </button>
+                      <div className="flex items-center">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            togglePlayerInXI(
+                              p.id,
+                              squad,
+                              selectedXI,
+                              setSelectedXI,
+                              enforceMax4Overseas
+                            )
+                          }
+                          disabled={isDisabled}
+                          className={`text-left disabled:opacity-40 cursor-pointer ${
+                            isBenchFormShown && history.length > 0
+                              ? 'flex-1'
+                              : 'px-2.5 py-1.5'
+                          }`}
+                        >
+                          + {p.name}{' '}
+                          {p.isOverseas && (
+                            <span className="text-[10px] font-bold text-sky-400">
+                              [✈ OS]
+                            </span>
+                          )}{' '}
+                          <span className="text-slate-500">
+                            ({p.role === 'ALL_ROUNDER' ? 'AR' : p.role.slice(0, 3)}
+                            {p.bowlingStyle ? `/${p.bowlingStyle}` : ''})
+                          </span>
+                        </button>
+
+                        {isFixtureMode && history.length > 0 && !showAllMatchForm && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectedBenchPlayerId(
+                                inspectedBenchPlayerId === p.id ? null : p.id
+                              )
+                            }
+                            className="px-2 py-1 mr-1 rounded bg-slate-800/90 hover:bg-slate-700 text-[10px] text-purple-300 font-semibold cursor-pointer"
+                            title="View previous match performances"
+                          >
+                            {inspectedBenchPlayerId === p.id ? 'Hide' : 'Form'}
+                          </button>
+                        )}
+                      </div>
+
+                      {isBenchFormShown && history.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {history.map((h) => (
+                            <span
+                              key={h.matchNumber}
+                              className="px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800 text-[10px] font-mono"
+                            >
+                              {h.compactLine}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
             </div>
@@ -692,20 +968,44 @@ export function MatchSetup({
     <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold">Pre-Match Setup</h1>
+          <h1 className="text-2xl font-extrabold">
+            {fixtureContext ? fixtureContext.title : 'Pre-Match Setup'}
+          </h1>
           <p className="text-xs text-slate-400">
-            Format-specific captains & vice-captains, coin toss, Playing XI, and opening bowlers
+            Select Playing XI (max 4 overseas for IPL), swap batting order, flip coin, and set opening bowlers
           </p>
         </div>
 
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setShowImport(!showImport)}
-            className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-sky-400 cursor-pointer"
-          >
-            {showImport ? 'Close Importer' : '+ Import Team JSON'}
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Toggleable Button for Showing / Hiding Previous Match Performances in Playing XI */}
+          {isFixtureMode && hasAnyPreviousMatches && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowAllMatchForm((prev) => !prev);
+                setInspectedBenchPlayerId(null);
+              }}
+              className={`px-3.5 py-2 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                showAllMatchForm
+                  ? 'bg-purple-500 text-slate-950 border-purple-400'
+                  : 'bg-slate-900 hover:bg-slate-800 text-purple-300 border-purple-500/40'
+              }`}
+            >
+              {showAllMatchForm
+                ? '📊 Previous Match Performances: ON'
+                : '📊 Show Previous Match Performances'}
+            </button>
+          )}
+
+          {!isFixtureMode && (
+            <button
+              type="button"
+              onClick={() => setShowImport(!showImport)}
+              className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-sky-400 cursor-pointer"
+            >
+              {showImport ? 'Close Importer' : '+ Import Team JSON'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onCancel}
@@ -722,7 +1022,7 @@ export function MatchSetup({
         </div>
       )}
 
-      {showImport && (
+      {showImport && !isFixtureMode && (
         <div className="bg-slate-900 border border-sky-800/60 rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs uppercase tracking-wider font-bold text-sky-400">
@@ -757,63 +1057,88 @@ export function MatchSetup({
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
         <div>
           <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1.5">
-            Match Format (Updates C / VC)
+            Match Format
           </label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {(['T20', 'ODI', 'TEST'] as MatchFormat[]).map((fmt) => (
-              <button
-                key={fmt}
-                type="button"
-                onClick={() => {
-                  setFormat(fmt);
-                  if (fmt === 'TEST') setSuperOverMode('NONE');
-                }}
-                className={`py-2 rounded-lg text-xs font-bold border cursor-pointer ${
-                  format === fmt
-                    ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                    : 'bg-slate-950 text-slate-300 border-slate-800'
-                }`}
-              >
-                {fmt}
-              </button>
-            ))}
-          </div>
+          {isFixtureMode ? (
+            <div className="py-2 px-3 rounded-lg bg-slate-950 border border-slate-800 text-xs font-extrabold text-emerald-400">
+              {format} (Series / Tournament Rules)
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['T20', 'ODI', 'TEST'] as MatchFormat[]).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => {
+                    setFormat(fmt);
+                    if (fmt === 'TEST') setSuperOverMode('NONE');
+                  }}
+                  className={`py-2 rounded-lg text-xs font-bold border cursor-pointer ${
+                    format === fmt
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                      : 'bg-slate-950 text-slate-300 border-slate-800'
+                  }`}
+                >
+                  {fmt}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div>
           <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1.5">
-            Coin Toss (Randomize Bat / Bowl)
+            Coin Toss (Who Bats First)
           </label>
-          <button
-            type="button"
-            disabled={teamAId === teamBId || isFlippingToss}
-            onClick={handleSimulateToss}
-            className="w-full py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold text-xs cursor-pointer disabled:opacity-40"
-          >
-            {isFlippingToss ? 'Flipping Coin...' : '🪙 Flip Coin for Toss'}
-          </button>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              disabled={teamAId === teamBId || isFlippingToss}
+              onClick={handleSimulateToss}
+              className="flex-1 py-2 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold text-xs cursor-pointer disabled:opacity-40"
+            >
+              {isFlippingToss ? 'Flipping...' : '🪙 Flip Coin'}
+            </button>
+            <button
+              type="button"
+              onClick={handleSwapBatBowlOrder}
+              className="py-2 px-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 font-semibold text-xs cursor-pointer"
+              title="Manually swap which team bats first"
+            >
+              ⇄ Swap
+            </button>
+          </div>
         </div>
 
         <div>
           <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1.5">
             Tie-Breaker (Super Over)
           </label>
-          <select
-            value={superOverMode}
-            disabled={format === 'TEST'}
-            onChange={(e) =>
-              setSuperOverMode(e.target.value as 'NONE' | 'SINGLE' | 'INFINITE')
-            }
-            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
-          >
-            <option value="SINGLE">Configurable Super Over</option>
-            <option value="INFINITE">Knockout (Infinite Super Overs)</option>
-            <option value="NONE">No Super Over (Allow Tie)</option>
-          </select>
+          {isFixtureMode ? (
+            <div className="py-2 px-3 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300">
+              {superOverMode === 'INFINITE'
+                ? 'Knockout (Infinite Super Overs)'
+                : superOverMode === 'SINGLE'
+                ? 'Super Over Enabled'
+                : 'No Super Over (Points Split)'}
+            </div>
+          ) : (
+            <select
+              value={superOverMode}
+              disabled={format === 'TEST'}
+              onChange={(e) =>
+                setSuperOverMode(e.target.value as 'NONE' | 'SINGLE' | 'INFINITE')
+              }
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+            >
+              <option value="SINGLE">Configurable Super Over</option>
+              <option value="INFINITE">Knockout (Infinite Super Overs)</option>
+              <option value="NONE">No Super Over (Allow Tie)</option>
+            </select>
+          )}
         </div>
       </div>
 
-      {/* Toss Result Banner */}
       {tossSummary && (
         <div className="bg-amber-500/15 border border-amber-500/40 rounded-xl px-4 py-3 text-xs sm:text-sm font-bold text-amber-200 flex items-center justify-between">
           <span>{tossSummary}</span>
@@ -866,24 +1191,45 @@ export function MatchSetup({
         )}
       </div>
 
-      <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      {/* Action Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
         <div className="text-xs text-slate-400">
-          {teamAId === teamBId
+          {simActionLabel
+            ? simActionLabel
+            : teamAId === teamBId
             ? 'Please select two different teams.'
             : !validOverseasA || !validOverseasB
             ? 'IPL Rule: Maximum 4 overseas players allowed per Playing XI.'
             : xiA.length !== 11 || xiB.length !== 11
             ? 'Both teams must have exactly 11 players selected.'
-            : 'Lineups, opening bowlers (⚾1/⚾2), and keepers locked.'}
+            : 'Custom XIs, opening bowlers (⚾1/⚾2), and keepers locked.'}
         </div>
-        <button
-          type="button"
-          disabled={!valid}
-          onClick={handleLaunchMatch}
-          className="px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm cursor-pointer"
-        >
-          Start Match →
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!valid || Boolean(simActionLabel)}
+            onClick={handleSimFirstInnings}
+            className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-xs sm:text-sm cursor-pointer"
+          >
+            ⏩ Sim 1st Innings
+          </button>
+          <button
+            type="button"
+            disabled={!valid || Boolean(simActionLabel)}
+            onClick={handleSimEntireMatch}
+            className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-bold text-xs sm:text-sm cursor-pointer"
+          >
+            ⚡ Sim Entire Match
+          </button>
+          <button
+            type="button"
+            disabled={!valid || Boolean(simActionLabel)}
+            onClick={handleLaunchLiveMatch}
+            className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs sm:text-sm cursor-pointer"
+          >
+            Start Live Match →
+          </button>
+        </div>
       </div>
     </div>
   );

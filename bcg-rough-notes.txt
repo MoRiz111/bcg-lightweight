@@ -1,4 +1,38 @@
 To Do :
+- during tournaments/billateral series, while picking the playing 11, get the playing 11
+  selected for the last match. Don't always give the default playing 11.
+- check if UDRS is there or not
+- run out frequency is way higher , need to reduce that
+- in live match ball update, announce the 50/100 for batter and 3W/5W for bowler
+- last over live match over is not displayed as it immedialtey moves to the next innings/ 
+  or final scorecard in case of 2nd inings win, so even if the overs get completed / all out/ win,
+  still show the last over live match display
+- delete a series/tournament/match
+- overall stats are not syncing - eg.abishek sharma's IPL and billateral series stats are not syncing
+
+
+- update the proper readme as a guide for the entire game
+- have custom UI changeable between the present one/ EA 2007/ for IPL (have IPL UI)
+- add WTC tournament (with the latest cycle)
+
+
+Commit 6 :
+Phase 1 :
+- logos added, but need to be properly aligned, and 
+  remaining team should have correct namming convention for logos to get displayed
+- sim add for 1st innings only 
+- in tournament/ billateral series, when player is clicked, his past performance should be shown,
+  also make it to show while picking up the playing 11 (like match 1 - 77(33)* -, match 2 - DNP, match 3 - 44(23)  3/33(4))
+  (in case of tournament : match 1 - vs RCB 21(22) -, match 2 - vs CSK - 2/28(3))
+- don't make sim to distribute overs always as 4,4,4,4,2,2 , make it more random.
+- in live match, in recent deleveries section, add a separation for every over,
+  (i.e.) currently it goes like 0.6, 1.1, 1.2 . There is no separation b/w 0.6 and 1.1,
+  so add like a line separation
+- in tournament/series stats - remove the 4s/6s, ball faced column, and add best bowling (BB)
+  and bowling average (AVG).
+
+Commit 5 : 
+Phase 1 : 
 - in fall of wickets, show the runs with wickets like : 112/4
 - in tournament fixtures, a team shouldn't have back to back matches unless it is knockout or playoff stage
 - in team wise player stats for tournaments, only showing overs is fine, no need to show the balls bowled,
@@ -8,14 +42,6 @@ To Do :
   a problem as I am using it for personal fun and not for commercial use)
 - add toss feature (or randomize who bats first)
 - maintain different international teams for different formats with diff. cap/vc
-
-- update the proper readme as a guide for the entire game
-- have custom UI changeable between the present one/ EA 2007/ for IPL (have IPL UI)
-- add WTC tournament (with the latest cycle)
-
-
-Commit 5 : 
-Phase 1 : 
 
 
 Commit 4 : 
