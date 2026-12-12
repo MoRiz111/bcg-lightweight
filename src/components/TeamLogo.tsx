@@ -10,7 +10,7 @@ const TEAM_PALETTES: Record<
   string,
   { bg: string; ring: string; text: string }
 > = {
-  // International Teams
+  // 12 ICC Full Member Test Nations
   team_ind: { bg: '#1d4ed8', ring: '#f97316', text: '#ffffff' },
   team_nz: { bg: '#0f172a', ring: '#94a3b8', text: '#ffffff' },
   team_aus: { bg: '#eab308', ring: '#15803d', text: '#052e16' },
@@ -24,7 +24,18 @@ const TEAM_PALETTES: Record<
   team_ire: { bg: '#16a34a', ring: '#ffffff', text: '#ffffff' },
   team_zim: { bg: '#dc2626', ring: '#eab308', text: '#fef08a' },
 
-  // IPL Franchises
+  // 9 ICC Associate Nations
+  team_ned: { bg: '#ea580c', ring: '#1d4ed8', text: '#ffffff' },
+  team_sco: { bg: '#1e3a8a', ring: '#a855f7', text: '#ffffff' },
+  team_usa: { bg: '#1e3a8a', ring: '#dc2626', text: '#ffffff' },
+  team_nam: { bg: '#1d4ed8', ring: '#dc2626', text: '#facc15' },
+  team_nep: { bg: '#dc2626', ring: '#1d4ed8', text: '#ffffff' },
+  team_oma: { bg: '#dc2626', ring: '#16a34a', text: '#ffffff' },
+  team_can: { bg: '#dc2626', ring: '#ffffff', text: '#ffffff' },
+  team_ita: { bg: '#2563eb', ring: '#16a34a', text: '#ffffff' },
+  team_uae: { bg: '#0f172a', ring: '#dc2626', text: '#ffffff' },
+
+  // 10 IPL Franchises
   ipl_rcb: { bg: '#b91c1c', ring: '#eab308', text: '#fde047' },
   ipl_gt: { bg: '#1e293b', ring: '#38bdf8', text: '#facc15' },
   ipl_csk: { bg: '#facc15', ring: '#2563eb', text: '#1e3a8a' },
@@ -35,6 +46,16 @@ const TEAM_PALETTES: Record<
   ipl_dc: { bg: '#1d4ed8', ring: '#dc2626', text: '#ffffff' },
   ipl_pbks: { bg: '#dc2626', ring: '#cbd5e1', text: '#ffffff' },
   ipl_lsg: { bg: '#0284c7', ring: '#f97316', text: '#ffffff' },
+
+  // 8 BBL Franchises
+  bbl_str: { bg: '#0284c7', ring: '#e0f2fe', text: '#ffffff' },
+  bbl_hea: { bg: '#0d9488', ring: '#facc15', text: '#ffffff' },
+  bbl_hur: { bg: '#6d28d9', ring: '#c4b5fd', text: '#ffffff' },
+  bbl_ren: { bg: '#dc2626', ring: '#111827', text: '#ffffff' },
+  bbl_sta: { bg: '#16a34a', ring: '#bbf7d0', text: '#ffffff' },
+  bbl_sco: { bg: '#ea580c', ring: '#0f172a', text: '#ffffff' },
+  bbl_six: { bg: '#ec4899', ring: '#111827', text: '#ffffff' },
+  bbl_thu: { bg: '#65a30d', ring: '#0f172a', text: '#ffffff' },
 };
 
 const EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'] as const;

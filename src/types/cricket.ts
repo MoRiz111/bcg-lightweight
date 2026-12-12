@@ -1,4 +1,5 @@
 export type MatchFormat = 'T20' | 'ODI' | 'TEST';
+export type FranchiseLeague = 'IPL' | 'BBL';
 
 export type DismissalType =
   | 'BOWLED'
@@ -80,6 +81,8 @@ export interface Player {
   isOverseas?: boolean;
   formats?: MatchFormat[];
   formatStats?: Partial<Record<MatchFormat, FormatCareerStats>>;
+  leagueStats?: Partial<Record<FranchiseLeague, FormatCareerStats>>;
+  totalMatches?: number;
   batting: PlayerBattingStats;
   bowling: PlayerBowlingStats;
 }
@@ -94,7 +97,8 @@ export interface Team {
   id: string;
   name: string;
   shortName: string;
-  category?: 'INTERNATIONAL' | 'IPL';
+  category?: 'INTERNATIONAL' | 'IPL' | 'BBL';
+  isTestNation?: boolean;
   captainId?: string;
   viceCaptainId?: string;
   wicketkeeperId?: string;
@@ -169,8 +173,19 @@ export interface BallEvent {
   isFreeHit: boolean;
   drsReview?: DrsReviewEvent;
   drsOverturned?: boolean;
+  milestoneText?: string;
   commentary: string;
   timestamp: number;
+}
+
+export interface PendingMatchTransition {
+  type: 'INNINGS_BREAK' | 'MATCH_END';
+  title: string;
+  subtitle: string;
+  nextInningsNumber?: 2 | 3 | 4;
+  nextTarget?: number;
+  finalStatus?: 'COMPLETED' | 'TIED';
+  finalResult?: string;
 }
 
 export interface MatchState {
@@ -189,6 +204,8 @@ export interface MatchState {
   superOverCount: number;
   lastBallOutcome: string;
   lastDrsEvent?: DrsReviewEvent | null;
+  lastMilestone?: string | null;
+  pendingTransition?: PendingMatchTransition | null;
 
   // Test Match 5-Day & Dynamic Over-Rate Tracking
   currentDay?: number;
@@ -222,6 +239,9 @@ export interface Match {
   infiniteSuperOvers: boolean;
   status: 'SETUP' | 'LIVE' | 'COMPLETED' | 'TIED';
   result?: string;
+  autoPlayerOfTheMatchId?: string;
+  playerOfTheMatchId?: string;
+  playerOfTheMatchSummary?: string;
   state: MatchState;
   inningsList: Innings[];
   createdAt: number;
@@ -229,12 +249,15 @@ export interface Match {
 
 export interface PointsTableEntry {
   teamId: string;
+  group?: string;
   matchesPlayed: number;
   wins: number;
   losses: number;
   ties: number;
   draws?: number;
   points: number;
+  pointsContested?: number;
+  pct?: number;
   runsScored: number;
   oversFaced: number;
   runsConceded: number;
@@ -244,17 +267,23 @@ export interface PointsTableEntry {
 
 export type TournamentStage =
   | 'GROUP'
+  | 'WTC_SERIES'
   | 'BILATERAL'
   | 'SEMI_FINAL'
   | 'QUALIFIER_1'
   | 'ELIMINATOR'
   | 'QUALIFIER_2'
+  | 'QUALIFIER'
+  | 'KNOCKOUT'
+  | 'CHALLENGER'
   | 'FINAL';
 
 export interface TournamentFixture {
   id: string;
   matchNumber: number;
   stage: TournamentStage;
+  group?: string;
+  seriesLabel?: string;
   teamAId: string;
   teamBId: string;
   matchId?: string;
@@ -267,7 +296,14 @@ export interface TournamentFixture {
 export interface Tournament {
   id: string;
   name: string;
-  formatType: 'IPL' | 'ODI_WC_2023' | 'T20_WC_2026' | 'BILATERAL' | 'CUSTOM';
+  formatType:
+    | 'IPL'
+    | 'BBL'
+    | 'WTC'
+    | 'ODI_WC_2023'
+    | 'T20_WC_2026'
+    | 'BILATERAL'
+    | 'CUSTOM';
   matchFormat: MatchFormat;
   teamIds: string[];
   fixtures: TournamentFixture[];

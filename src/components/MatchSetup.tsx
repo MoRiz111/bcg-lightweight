@@ -8,7 +8,13 @@ import {
   startQuickMatch,
 } from '../engine/matchEngine';
 import type { FixtureLineupOverrides } from '../engine/tournamentEngine';
-import type { Match, MatchFormat, Player, Team, Tournament } from '../types/cricket';
+import type {
+  Match,
+  MatchFormat,
+  Player,
+  Team,
+  Tournament,
+} from '../types/cricket';
 import { TeamLogo } from './TeamLogo';
 import {
   buildPlayerTournamentHistory,
@@ -128,25 +134,31 @@ export function MatchSetup({
     teamAObj?.category === 'IPL' || teamAId.startsWith('ipl_');
   const isTeamBIpl =
     teamBObj?.category === 'IPL' || teamBId.startsWith('ipl_');
+  const isTeamABbl =
+    teamAObj?.category === 'BBL' || teamAId.startsWith('bbl_');
+  const isTeamBBbl =
+    teamBObj?.category === 'BBL' || teamBId.startsWith('bbl_');
 
-  // Format-filtered squads for International teams (falling back to full roster if <11 tagged)
+  const maxOverseasA = isTeamAIpl ? 4 : isTeamABbl ? 3 : undefined;
+  const maxOverseasB = isTeamBIpl ? 4 : isTeamBBbl ? 3 : undefined;
+
   const squadA = useMemo(() => {
     const all = players.filter((p) => p.teamId === teamAId);
-    if (isTeamAIpl) return all;
+    if (isTeamAIpl || isTeamABbl) return all;
     const fmtFiltered = all.filter(
       (p) => !p.formats || p.formats.includes(format)
     );
     return fmtFiltered.length >= 11 ? fmtFiltered : all;
-  }, [players, teamAId, isTeamAIpl, format]);
+  }, [players, teamAId, isTeamAIpl, isTeamABbl, format]);
 
   const squadB = useMemo(() => {
     const all = players.filter((p) => p.teamId === teamBId);
-    if (isTeamBIpl) return all;
+    if (isTeamBIpl || isTeamBBbl) return all;
     const fmtFiltered = all.filter(
       (p) => !p.formats || p.formats.includes(format)
     );
     return fmtFiltered.length >= 11 ? fmtFiltered : all;
-  }, [players, teamBId, isTeamBIpl, format]);
+  }, [players, teamBId, isTeamBIpl, isTeamBBbl, format]);
 
   const playerFormMap = useMemo(() => {
     const map = new Map<string, PlayerMatchPerformance[]>();
@@ -167,8 +179,14 @@ export function MatchSetup({
     return map;
   }, [fixtureContext, squadA, squadB, teamsMap]);
 
-  const getLeadershipForFormat = (team: Team | undefined, squad: Player[]) => {
-    const fmtLeader = team?.formatLeadership?.[format];
+  const getLeadershipForFormat = (
+    team: Team | undefined,
+    squad: Player[],
+    isFranchise: boolean
+  ) => {
+    const fmtLeader = isFranchise
+      ? undefined
+      : team?.formatLeadership?.[format];
     const capId =
       fmtLeader?.captainId ??
       team?.captainId ??
@@ -184,23 +202,116 @@ export function MatchSetup({
     return { capId, vcId, wkId };
   };
 
-  const leaderA = getLeadershipForFormat(teamAObj, squadA);
-  const leaderB = getLeadershipForFormat(teamBObj, squadB);
+  const leaderA = getLeadershipForFormat(
+    teamAObj,
+    squadA,
+    isTeamAIpl || isTeamABbl
+  );
+  const leaderB = getLeadershipForFormat(
+    teamBObj,
+    squadB,
+    isTeamBIpl || isTeamBBbl
+  );
+
+  // When switching format to TEST, ensure neither selected team is a franchise or non-Test Associate nation
+  useEffect(() => {
+    if (isFixtureMode || format !== 'TEST') return;
+    const validTestTeams = teams.filter(
+      (t) =>
+        t.category !== 'IPL' &&
+        t.category !== 'BBL' &&
+        !t.id.startsWith('ipl_') &&
+        !t.id.startsWith('bbl_') &&
+        t.isTestNation !== false
+    );
+    if (validTestTeams.length < 2) return;
+
+    const isValidTestTeam = (id: string) =>
+      validTestTeams.some((t) => t.id === id);
+
+    if (!isValidTestTeam(teamAId)) {
+      setTeamAId(validTestTeams[0].id);
+    }
+    if (!isValidTestTeam(teamBId) || teamBId === teamAId) {
+      const fallbackB =
+        validTestTeams.find((t) => t.id !== teamAId) ?? validTestTeams[1];
+      setTeamBId(fallbackB.id);
+    }
+  }, [format, isFixtureMode, teams.length]);
+
+  // Carry over previous match's Playing XI, batting order, opening bowlers & keeper in same Tournament/Series
+  const findCarriedOverLineup = (
+    targetTeamId: string,
+    squad: Player[]
+  ): {
+    xiIds: string[];
+    b1: string;
+    b2: string;
+    wk: string;
+  } | null => {
+    if (!fixtureContext || fixtureContext.tournamentMatches.length === 0) {
+      return null;
+    }
+    const pastMatchesForTeam = fixtureContext.tournamentMatches
+      .filter(
+        (m) =>
+          (m.status === 'COMPLETED' || m.status === 'TIED') &&
+          (m.teamAId === targetTeamId || m.teamBId === targetTeamId)
+      )
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+    const lastMatch = pastMatchesForTeam[0];
+    if (!lastMatch) return null;
+
+    const wasTeamA = lastMatch.teamAId === targetTeamId;
+    const prevXI = wasTeamA ? lastMatch.playingXIA : lastMatch.playingXIB;
+    const validPrevXI = prevXI.filter((id) =>
+      squad.some((p) => p.id === id)
+    );
+    if (validPrevXI.length !== 11) return null;
+
+    const prevBowlers = wasTeamA
+      ? lastMatch.openingBowlersA
+      : lastMatch.openingBowlersB;
+    const prevKeeper = wasTeamA
+      ? lastMatch.wicketkeeperAId
+      : lastMatch.wicketkeeperBId;
+
+    return {
+      xiIds: [...validPrevXI],
+      b1: validPrevXI.includes(prevBowlers[0])
+        ? prevBowlers[0]
+        : validPrevXI[10],
+      b2: validPrevXI.includes(prevBowlers[1])
+        ? prevBowlers[1]
+        : validPrevXI[9],
+      wk: validPrevXI.includes(prevKeeper) ? prevKeeper : validPrevXI[2],
+    };
+  };
 
   const initDefaultsForSquad = (
+    targetTeamId: string,
     squad: Player[],
-    enforceMax4Overseas: boolean,
-    preferredKeeperId?: string
+    maxOverseas: number | undefined,
+    leadership: { capId?: string; vcId?: string; wkId?: string }
   ) => {
-    const defaultXI = buildBalancedPlayingXI(squad, enforceMax4Overseas);
+    const carried = findCarriedOverLineup(targetTeamId, squad);
+    if (carried) return carried;
+
+    const defaultXI = buildBalancedPlayingXI(squad, {
+      maxOverseas,
+      captainId: leadership.capId,
+      viceCaptainId: leadership.vcId,
+      wicketkeeperId: leadership.wkId,
+    });
     const bowlers = defaultXI.filter(
       (p) => p.role === 'BOWLER' || p.role === 'ALL_ROUNDER'
     );
     const b1 = bowlers[0]?.id ?? defaultXI[defaultXI.length - 1]?.id ?? '';
     const b2 = bowlers[1]?.id ?? defaultXI[defaultXI.length - 2]?.id ?? '';
     const wk =
-      (preferredKeeperId && defaultXI.some((p) => p.id === preferredKeeperId)
-        ? preferredKeeperId
+      (leadership.wkId && defaultXI.some((p) => p.id === leadership.wkId)
+        ? leadership.wkId
         : defaultXI.find((p) => p.isWicketkeeper || p.role === 'WICKETKEEPER')
             ?.id) ??
       defaultXI[2]?.id ??
@@ -212,9 +323,10 @@ export function MatchSetup({
     if (skipNextResetRef.current) return;
     if (squadA.length === 0) return;
     const { xiIds, b1, b2, wk } = initDefaultsForSquad(
+      teamAId,
       squadA,
-      isTeamAIpl,
-      leaderA.wkId
+      maxOverseasA,
+      leaderA
     );
     setXiA(xiIds);
     setOpenBowlersA([b1, b2]);
@@ -230,9 +342,10 @@ export function MatchSetup({
     }
     if (squadB.length === 0) return;
     const { xiIds, b1, b2, wk } = initDefaultsForSquad(
+      teamBId,
       squadB,
-      isTeamBIpl,
-      leaderB.wkId
+      maxOverseasB,
+      leaderB
     );
     setXiB(xiIds);
     setOpenBowlersB([b1, b2]);
@@ -307,7 +420,7 @@ export function MatchSetup({
     squad: Player[],
     currentXI: string[],
     setter: (ids: string[]) => void,
-    enforceMax4Overseas: boolean
+    maxOverseas?: number
   ) => {
     if (currentXI.includes(playerId)) {
       setter(currentXI.filter((id) => id !== playerId));
@@ -317,9 +430,9 @@ export function MatchSetup({
 
     const targetPlayer = squad.find((p) => p.id === playerId);
     if (
-      enforceMax4Overseas &&
+      maxOverseas !== undefined &&
       targetPlayer?.isOverseas &&
-      countOverseasInXI(squad, currentXI) >= 4
+      countOverseasInXI(squad, currentXI) >= maxOverseas
     ) {
       return;
     }
@@ -383,7 +496,13 @@ export function MatchSetup({
         id: teamId,
         name: parsed.name,
         shortName: parsed.shortName.toUpperCase(),
-        category: parsed.category === 'IPL' ? 'IPL' : 'INTERNATIONAL',
+        category:
+          parsed.category === 'IPL'
+            ? 'IPL'
+            : parsed.category === 'BBL'
+            ? 'BBL'
+            : 'INTERNATIONAL',
+        isTestNation: parsed.isTestNation !== false,
         captainId: captain.id,
         viceCaptainId: viceCaptain.id,
         wicketkeeperId: keeper.id,
@@ -406,8 +525,10 @@ export function MatchSetup({
 
   const overseasCountA = countOverseasInXI(squadA, xiA);
   const overseasCountB = countOverseasInXI(squadB, xiB);
-  const validOverseasA = !isTeamAIpl || overseasCountA <= 4;
-  const validOverseasB = !isTeamBIpl || overseasCountB <= 4;
+  const validOverseasA =
+    maxOverseasA === undefined || overseasCountA <= maxOverseasA;
+  const validOverseasB =
+    maxOverseasB === undefined || overseasCountB <= maxOverseasB;
 
   const buildOverridesPayload = (): FixtureLineupOverrides => {
     const validB1A = xiA.includes(openBowlersA[0]) ? openBowlersA[0] : xiA[10];
@@ -539,7 +660,7 @@ export function MatchSetup({
     selectedXI: string[],
     setSelectedXI: (ids: string[]) => void,
     leadership: { capId?: string; vcId?: string; wkId?: string },
-    enforceMax4Overseas: boolean,
+    maxOverseas: number | undefined,
     overseasCount: number,
     openBowlers: [string, string],
     setOpenBowlers: (pair: [string, string]) => void,
@@ -570,10 +691,18 @@ export function MatchSetup({
     };
 
     const internationalTeams = teams.filter(
-      (t) => t.category !== 'IPL' && !t.id.startsWith('ipl_')
+      (t) =>
+        t.category !== 'IPL' &&
+        t.category !== 'BBL' &&
+        !t.id.startsWith('ipl_') &&
+        !t.id.startsWith('bbl_') &&
+        (format !== 'TEST' || t.isTestNation !== false)
     );
     const iplTeams = teams.filter(
       (t) => t.category === 'IPL' || t.id.startsWith('ipl_')
+    );
+    const bblTeams = teams.filter(
+      (t) => t.category === 'BBL' || t.id.startsWith('bbl_')
     );
 
     return (
@@ -602,8 +731,8 @@ export function MatchSetup({
                   }}
                   className="mt-0.5 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-bold text-white max-w-[200px]"
                 >
-                  {iplTeams.length > 0 && (
-                    <optgroup label="IPL Franchises (22-Man Squads)">
+                  {iplTeams.length > 0 && format !== 'TEST' && (
+                    <optgroup label="IPL Teams (Max 4 OS)">
                       {iplTeams.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name} ({t.shortName})
@@ -611,7 +740,22 @@ export function MatchSetup({
                       ))}
                     </optgroup>
                   )}
-                  <optgroup label="International Teams">
+                  {bblTeams.length > 0 && format !== 'TEST' && (
+                    <optgroup label="BBL Teams (Max 3 OS)">
+                      {bblTeams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({t.shortName})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup
+                    label={
+                      format === 'TEST'
+                        ? 'ICC Test Nations'
+                        : 'International Teams'
+                    }
+                  >
                     {internationalTeams.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name} ({t.shortName})
@@ -624,15 +768,15 @@ export function MatchSetup({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {enforceMax4Overseas && (
+            {maxOverseas !== undefined && (
               <span
                 className={`px-2 py-1 rounded-lg text-[11px] font-bold ${
-                  overseasCount <= 4
+                  overseasCount <= maxOverseas
                     ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                     : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
                 }`}
               >
-                ✈ {overseasCount}/4 OS
+                ✈ {overseasCount}/{maxOverseas} OS
               </span>
             )}
             <span
@@ -776,7 +920,7 @@ export function MatchSetup({
                           squad,
                           selectedXI,
                           setSelectedXI,
-                          enforceMax4Overseas
+                          maxOverseas
                         );
                       }}
                       className="ml-2 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 cursor-pointer"
@@ -881,14 +1025,13 @@ export function MatchSetup({
           })}
         </div>
 
-        {/* Squad Bench */}
         {squad.length > selectedXI.length && (
           <div className="space-y-1.5">
             <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold flex items-center justify-between">
               <span>Squad Bench ({squad.length - selectedXI.length} players)</span>
-              {enforceMax4Overseas && overseasCount >= 4 && (
+              {maxOverseas !== undefined && overseasCount >= maxOverseas && (
                 <span className="text-[10px] text-sky-400">
-                  4/4 Overseas slots full
+                  {maxOverseas}/{maxOverseas} Overseas slots full
                 </span>
               )}
             </div>
@@ -897,7 +1040,9 @@ export function MatchSetup({
                 .filter((p) => !selectedXI.includes(p.id))
                 .map((p) => {
                   const overseasBlocked =
-                    enforceMax4Overseas && p.isOverseas && overseasCount >= 4;
+                    maxOverseas !== undefined &&
+                    p.isOverseas &&
+                    overseasCount >= maxOverseas;
                   const isDisabled = selectedXI.length >= 11 || overseasBlocked;
                   const history = playerFormMap.get(p.id) ?? [];
                   const isBenchFormShown =
@@ -921,7 +1066,7 @@ export function MatchSetup({
                               squad,
                               selectedXI,
                               setSelectedXI,
-                              enforceMax4Overseas
+                              maxOverseas
                             )
                           }
                           disabled={isDisabled}
@@ -996,7 +1141,7 @@ export function MatchSetup({
             {fixtureContext ? fixtureContext.title : 'Pre-Match Setup'}
           </h1>
           <p className="text-xs text-slate-400">
-            Select Playing XI (max 4 overseas for IPL), swap batting order, flip coin, and set opening bowlers
+            Select Playing XI (max 4 OS for IPL, max 3 OS for BBL), swap batting order, flip coin &amp; set opening bowlers
           </p>
         </div>
 
@@ -1052,7 +1197,7 @@ export function MatchSetup({
               Import Custom Squad (JSON)
             </span>
             <span className="text-[11px] text-slate-400">
-              Optional: &quot;category&quot;: &quot;IPL&quot;, &quot;isOverseas&quot;: true
+              Optional: &quot;category&quot;: &quot;IPL&quot; | &quot;BBL&quot;, &quot;isOverseas&quot;: true
             </span>
           </div>
           <textarea
@@ -1076,7 +1221,6 @@ export function MatchSetup({
         </div>
       )}
 
-      {/* Format, Coin Toss & Super Over Config */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
         <div>
           <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1.5">
@@ -1181,7 +1325,7 @@ export function MatchSetup({
           xiA,
           setXiA,
           leaderA,
-          isTeamAIpl,
+          maxOverseasA,
           overseasCountA,
           openBowlersA,
           setOpenBowlersA,
@@ -1201,7 +1345,7 @@ export function MatchSetup({
           xiB,
           setXiB,
           leaderB,
-          isTeamBIpl,
+          maxOverseasB,
           overseasCountB,
           openBowlersB,
           setOpenBowlersB,
@@ -1214,7 +1358,6 @@ export function MatchSetup({
         )}
       </div>
 
-      {/* Action Footer */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
         <div className="text-xs text-slate-400">
           {simActionLabel
@@ -1222,7 +1365,7 @@ export function MatchSetup({
             : teamAId === teamBId
             ? 'Please select two different teams.'
             : !validOverseasA || !validOverseasB
-            ? 'IPL Rule: Maximum 4 overseas players allowed per Playing XI.'
+            ? 'Overseas Limit Exceeded (IPL Max 4 OS • BBL Max 3 OS).'
             : xiA.length !== 11 || xiB.length !== 11
             ? 'Both teams must have exactly 11 players selected.'
             : 'Custom XIs, opening bowlers (⚾1/⚾2), and keepers locked.'}

@@ -1,14 +1,28 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
-import { playFirstInnings } from '../engine/matchEngine';
+import { playFirstInnings, stopSimulation } from '../engine/matchEngine';
 import {
+  addWtcBilateralSeries,
   createTournament,
+  deleteTournament,
+  importRealLifeFixtures,
   launchTournamentFixture,
+  moveTournamentFixture,
+  ODI_WC_2023_TEAM_IDS,
+  parseRealLifeFixturesInput,
+  scheduleWtcFinal,
   simulateTournamentFixture,
+  T20_WC_2026_TEAM_IDS,
   TOURNAMENT_PRESETS,
+  WTC_TEAM_IDS,
 } from '../engine/tournamentEngine';
-import type { MatchFormat, Team, Tournament } from '../types/cricket';
+import type {
+  MatchFormat,
+  PointsTableEntry,
+  Team,
+  Tournament,
+} from '../types/cricket';
 import { TournamentStats } from './TournamentStats';
 import { TeamLogo } from './TeamLogo';
 import { MatchSetup } from './MatchSetup';
@@ -51,16 +65,36 @@ export function TournamentView({
   const [matchFormat, setMatchFormat] = useState<MatchFormat>('T20');
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
 
-  const [bilateralPool, setBilateralPool] = useState<'INTERNATIONAL' | 'IPL'>(
-    'INTERNATIONAL'
-  );
+  const [bilateralPool, setBilateralPool] = useState<
+    'INTERNATIONAL' | 'IPL' | 'BBL'
+  >('INTERNATIONAL');
   const [bilateralTeamA, setBilateralTeamA] = useState<string>('team_ind');
   const [bilateralTeamB, setBilateralTeamB] = useState<string>('team_aus');
   const [bilateralLength, setBilateralLength] = useState<number>(3);
 
+  const [showWtcAddSeries, setShowWtcAddSeries] = useState(false);
+  const [wtcTeamA, setWtcTeamA] = useState<string>('team_ind');
+  const [wtcTeamB, setWtcTeamB] = useState<string>('team_aus');
+  const [wtcNumTests, setWtcNumTests] = useState<number>(3);
+  const [wtcSeriesLabel, setWtcSeriesLabel] = useState<string>('');
+
+  const [showImportFixtures, setShowImportFixtures] = useState(false);
+  const [importFixturesText, setImportFixturesText] = useState('');
+  const [importOverrideConsecutive, setImportOverrideConsecutive] =
+    useState(false);
+
+  const [reorderAlert, setReorderAlert] = useState<string | null>(null);
+
   const [simulatingFixtureId, setSimulatingFixtureId] = useState<string | null>(
     null
   );
+
+  const flashReorderAlert = (msg: string) => {
+    setReorderAlert(msg);
+    setTimeout(() => {
+      setReorderAlert((prev) => (prev === msg ? null : prev));
+    }, 4500);
+  };
 
   const allEvents =
     useLiveQuery(
@@ -108,8 +142,23 @@ export function TournamentView({
   const activePreset = tournamentOnlyPresets[presetIdx] ?? tournamentOnlyPresets[0];
 
   const internationalTeams = useMemo(
-    () => teams.filter((t) => t.category !== 'IPL' && !t.id.startsWith('ipl_')),
+    () =>
+      teams.filter(
+        (t) =>
+          t.category !== 'IPL' &&
+          t.category !== 'BBL' &&
+          !t.id.startsWith('ipl_') &&
+          !t.id.startsWith('bbl_')
+      ),
     [teams]
+  );
+
+  const testNationTeams = useMemo(
+    () =>
+      internationalTeams.filter(
+        (t) => t.isTestNation !== false && WTC_TEAM_IDS.includes(t.id)
+      ),
+    [internationalTeams]
   );
 
   const iplTeams = useMemo(
@@ -117,19 +166,28 @@ export function TournamentView({
     [teams]
   );
 
+  const bblTeams = useMemo(
+    () => teams.filter((t) => t.category === 'BBL' || t.id.startsWith('bbl_')),
+    [teams]
+  );
+
   const eligibleTeams = useMemo(() => {
     if (isBilateralMode) {
-      return bilateralPool === 'IPL' ? iplTeams : internationalTeams;
+      if (bilateralPool === 'IPL') return iplTeams;
+      if (bilateralPool === 'BBL') return bblTeams;
+      return internationalTeams;
     }
-    if (activePreset?.formatType === 'IPL') {
-      return iplTeams;
-    }
+    if (activePreset?.formatType === 'IPL') return iplTeams;
+    if (activePreset?.formatType === 'BBL') return bblTeams;
+    if (activePreset?.formatType === 'WTC') return testNationTeams;
     return internationalTeams;
   }, [
     isBilateralMode,
     bilateralPool,
     activePreset?.formatType,
     iplTeams,
+    bblTeams,
+    testNationTeams,
     internationalTeams,
   ]);
 
@@ -150,10 +208,32 @@ export function TournamentView({
 
   useEffect(() => {
     if (isBilateralMode || !activePreset) return;
-    if (activePreset.formatType === 'IPL') {
+    if (
+      activePreset.formatType === 'IPL' ||
+      activePreset.formatType === 'BBL' ||
+      activePreset.formatType === 'WTC'
+    ) {
       setSelectedTeamIds(eligibleTeams.map((t) => t.id));
+    } else if (activePreset.formatType === 'ODI_WC_2023') {
+      const validIds = ODI_WC_2023_TEAM_IDS.filter((id) =>
+        eligibleTeams.some((t) => t.id === id)
+      );
+      setSelectedTeamIds(
+        validIds.length === 10
+          ? validIds
+          : eligibleTeams.slice(0, 10).map((t) => t.id)
+      );
+    } else if (activePreset.formatType === 'T20_WC_2026') {
+      const validIds = T20_WC_2026_TEAM_IDS.filter((id) =>
+        eligibleTeams.some((t) => t.id === id)
+      );
+      setSelectedTeamIds(
+        validIds.length === 20
+          ? validIds
+          : eligibleTeams.slice(0, 20).map((t) => t.id)
+      );
     } else {
-      setSelectedTeamIds(eligibleTeams.slice(0, 6).map((t) => t.id));
+      setSelectedTeamIds(eligibleTeams.slice(0, 8).map((t) => t.id));
     }
   }, [isBilateralMode, activePreset?.formatType, eligibleTeams.length]);
 
@@ -242,14 +322,80 @@ export function TournamentView({
     }
   };
 
-  // ================= PRE-MATCH PLAYING XI, SERIES FORM & TOSS SETUP =================
+  const handleStopFixtureSim = (fixtureId: string) => {
+    stopSimulation(`fix:${fixtureId}`);
+    if (activeTournament) {
+      stopSimulation(activeTournament.id);
+      const fix = activeTournament.fixtures.find((f) => f.id === fixtureId);
+      if (fix?.matchId) stopSimulation(fix.matchId);
+    }
+  };
+
+  const handleMoveFixture = async (fixtureId: string, targetIdx: number) => {
+    if (!activeTournament) return;
+    const res = await moveTournamentFixture(
+      activeTournament.id,
+      fixtureId,
+      targetIdx
+    );
+    if (!res.ok && res.error) {
+      flashReorderAlert(res.error);
+    } else {
+      setReorderAlert(null);
+    }
+  };
+
+  const handleAddWtcSeriesSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTournament || wtcTeamA === wtcTeamB) return;
+    await addWtcBilateralSeries(
+      activeTournament.id,
+      wtcTeamA,
+      wtcTeamB,
+      wtcNumTests,
+      wtcSeriesLabel
+    );
+    setWtcSeriesLabel('');
+    setShowWtcAddSeries(false);
+  };
+
+  const handleDeleteEvent = async (
+    eventId: string,
+    eventName: string,
+    e?: React.MouseEvent
+  ) => {
+    if (e) e.stopPropagation();
+    const ok = window.confirm(
+      `Delete "${eventName}" and all its recorded matches? This cannot be undone.`
+    );
+    if (!ok) return;
+    await deleteTournament(eventId);
+    if (selectedTournamentId === eventId) {
+      setSelectedTournamentId(null);
+    }
+  };
+
+  const isIplTournamentView =
+    activeTournament?.formatType === 'IPL' ||
+    (isBilateralMode && bilateralPool === 'IPL');
+
+  const containerThemeClass = isIplTournamentView
+    ? 'theme-ipl-broadcast text-white'
+    : 'bg-slate-950 text-white';
+
+  const cardThemeClass = isIplTournamentView
+    ? 'ipl-card'
+    : 'bg-slate-900 border-slate-800';
+
   if (activeTournament && setupFixtureId) {
     const fix = activeTournament.fixtures.find((f) => f.id === setupFixtureId);
     if (fix) {
       const tA = teamsMap[fix.teamAId];
       const tB = teamsMap[fix.teamBId];
       const isKnockout =
-        fix.stage !== 'GROUP' && fix.stage !== 'BILATERAL';
+        fix.stage !== 'GROUP' &&
+        fix.stage !== 'WTC_SERIES' &&
+        fix.stage !== 'BILATERAL';
 
       return (
         <MatchSetup
@@ -267,7 +413,10 @@ export function TournamentView({
             tournamentMatches,
             isKnockout,
             allowGroupTie:
-              !isKnockout && activeTournament.formatType === 'IPL',
+              !isKnockout &&
+              (activeTournament.formatType === 'IPL' ||
+                activeTournament.formatType === 'BBL' ||
+                activeTournament.formatType === 'WTC'),
             onStartLiveWithXI: async (overrides) => {
               const matchId = await launchTournamentFixture(
                 activeTournament.id,
@@ -306,7 +455,6 @@ export function TournamentView({
     }
   }
 
-  // ================= CREATE BILATERAL SERIES OR TOURNAMENT VIEW =================
   if (isCreating) {
     const tAObj = teamsMap[bilateralTeamA];
     const tBObj = teamsMap[bilateralTeamB];
@@ -328,6 +476,14 @@ export function TournamentView({
                 ? 'Head-to-Head Multi-Match Tour • Top Run-Scorer & Wicket-Taker Leaderboards'
                 : activePreset?.formatType === 'IPL'
                 ? 'Round-Robin + IPL Qualifier 1 / Eliminator / Qualifier 2 / Final'
+                : activePreset?.formatType === 'BBL'
+                ? 'BBL Round-Robin + Qualifier / Knockout / Challenger / Final'
+                : activePreset?.formatType === 'WTC'
+                ? 'User-Curated Bilateral Test Series • Ranked by PCT% • WTC Final'
+                : activePreset?.formatType === 'T20_WC_2026'
+                ? '20 Teams • 4 Groups of 5 → Super 8s → Semi-Finals → Final'
+                : activePreset?.formatType === 'ODI_WC_2023'
+                ? '10-Team Round-Robin (45 Matches) → Semi-Finals → Final'
                 : 'Round-Robin Group Stage + Semi-Finals + Final'}
             </p>
           </div>
@@ -350,16 +506,20 @@ export function TournamentView({
                   <select
                     value={bilateralPool}
                     onChange={(e) => {
-                      const pool = e.target.value as 'INTERNATIONAL' | 'IPL';
+                      const pool = e.target.value as
+                        | 'INTERNATIONAL'
+                        | 'IPL'
+                        | 'BBL';
                       setBilateralPool(pool);
-                      if (pool === 'IPL' && matchFormat === 'TEST') {
+                      if (pool !== 'INTERNATIONAL' && matchFormat === 'TEST') {
                         setMatchFormat('T20');
                       }
                     }}
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
                   >
                     <option value="INTERNATIONAL">International Teams</option>
-                    <option value="IPL">IPL Franchises</option>
+                    <option value="IPL">IPL</option>
+                    <option value="BBL">BBL</option>
                   </select>
                 </div>
 
@@ -414,11 +574,16 @@ export function TournamentView({
                       onChange={(e) => setBilateralTeamA(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm font-bold text-white"
                     >
-                      {eligibleTeams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.shortName})
-                        </option>
-                      ))}
+                      {eligibleTeams
+                        .filter(
+                          (t) =>
+                            matchFormat !== 'TEST' || t.isTestNation !== false
+                        )
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({t.shortName})
+                          </option>
+                        ))}
                     </select>
                   </div>
                 </div>
@@ -438,11 +603,16 @@ export function TournamentView({
                       onChange={(e) => setBilateralTeamB(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm font-bold text-white"
                     >
-                      {eligibleTeams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.shortName})
-                        </option>
-                      ))}
+                      {eligibleTeams
+                        .filter(
+                          (t) =>
+                            matchFormat !== 'TEST' || t.isTestNation !== false
+                        )
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({t.shortName})
+                          </option>
+                        ))}
                     </select>
                   </div>
                 </div>
@@ -478,7 +648,7 @@ export function TournamentView({
                 <label className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
                   Pre-Built Tournament Format
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {tournamentOnlyPresets.map((p, idx) => (
                     <button
                       key={p.formatType}
@@ -497,8 +667,14 @@ export function TournamentView({
                         }`}
                       >
                         {p.formatType === 'IPL'
-                          ? '10 IPL Franchises • Q1/Elim/Q2'
-                          : `${p.matchFormat} World Cup`}
+                          ? '10 IPL Teams • Q1/Elim/Q2'
+                          : p.formatType === 'BBL'
+                          ? '8 BBL Teams • Max 3 OS'
+                          : p.formatType === 'WTC'
+                          ? '9 Test Nations • Custom Series'
+                          : p.formatType === 'T20_WC_2026'
+                          ? '20 Teams • 4 Groups → Super 8'
+                          : '10 Teams • 45 League Matches'}
                       </div>
                     </button>
                   ))}
@@ -530,6 +706,7 @@ export function TournamentView({
                   >
                     <option value="T20">T20 (20 Overs)</option>
                     <option value="ODI">ODI (50 Overs)</option>
+                    <option value="TEST">Test Match (5 Days)</option>
                   </select>
                 </div>
               </div>
@@ -538,7 +715,11 @@ export function TournamentView({
                 <div className="flex items-center justify-between">
                   <label className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
                     {activePreset?.formatType === 'IPL'
-                      ? `IPL Franchises (${selectedTeamIds.length}/${eligibleTeams.length} Selected)`
+                      ? `IPL Teams (${selectedTeamIds.length}/${eligibleTeams.length} Selected)`
+                      : activePreset?.formatType === 'BBL'
+                      ? `BBL Teams (${selectedTeamIds.length}/${eligibleTeams.length} Selected)`
+                      : activePreset?.formatType === 'WTC'
+                      ? `Test-Playing Nations (${selectedTeamIds.length}/${eligibleTeams.length} Selected)`
                       : `International Teams (${selectedTeamIds.length}/${eligibleTeams.length} Selected)`}
                   </label>
                   <button
@@ -590,7 +771,9 @@ export function TournamentView({
                 onClick={handleCreate}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm cursor-pointer"
               >
-                Generate Fixtures & Start Tournament →
+                {activePreset?.formatType === 'WTC'
+                  ? 'Initialize WTC Standings & Add Series →'
+                  : 'Generate Fixtures & Start Tournament →'}
               </button>
             </>
           )}
@@ -599,12 +782,161 @@ export function TournamentView({
     );
   }
 
-  // ================= ACTIVE TOURNAMENT OR BILATERAL SERIES DASHBOARD =================
   if (activeTournament) {
     const isBilateral = activeTournament.formatType === 'BILATERAL';
+    const isWtc = activeTournament.formatType === 'WTC';
+    const isMultiGroupT20Wc =
+      activeTournament.formatType === 'T20_WC_2026' &&
+      activeTournament.pointsTable.some((e) => Boolean(e.group));
+
     const champion = activeTournament.championTeamId
       ? teamsMap[activeTournament.championTeamId]
       : undefined;
+
+    const wtcEligibleTeams = activeTournament.teamIds
+      .map((id) => teamsMap[id])
+      .filter((t): t is Team => Boolean(t) && t.isTestNation !== false);
+
+    const hasWtcFinal = activeTournament.fixtures.some(
+      (f) => f.stage === 'FINAL'
+    );
+
+    const parsedImport = showImportFixtures
+      ? parseRealLifeFixturesInput(
+          importFixturesText,
+          activeTournament.teamIds
+            .map((id) => teamsMap[id])
+            .filter((t): t is Team => Boolean(t))
+        )
+      : null;
+
+    const handleConfirmImportFixtures = async () => {
+      if (!parsedImport || parsedImport.error || parsedImport.pairs.length === 0)
+        return;
+      if (
+        parsedImport.consecutiveWarnings.length > 0 &&
+        !importOverrideConsecutive
+      ) {
+        return;
+      }
+      await importRealLifeFixtures(activeTournament.id, parsedImport.pairs);
+      setShowImportFixtures(false);
+      setImportFixturesText('');
+      setImportOverrideConsecutive(false);
+    };
+
+    const renderStandingsTable = (
+      title: string,
+      subtitle: string,
+      rows: PointsTableEntry[],
+      qualifyCount: number
+    ) => (
+      <div
+        key={title}
+        className={`border rounded-2xl overflow-hidden ${cardThemeClass}`}
+      >
+        <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-sm text-slate-100">{title}</span>
+          <span className="text-[11px] text-slate-400">{subtitle}</span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="text-xs uppercase bg-slate-950/60 text-slate-400 border-b border-slate-800">
+              <tr>
+                <th className="py-2.5 px-4">#</th>
+                <th className="py-2.5 px-3">Team</th>
+                <th className="py-2.5 px-3 text-right">P</th>
+                <th className="py-2.5 px-3 text-right">W</th>
+                <th className="py-2.5 px-3 text-right">L</th>
+                <th className="py-2.5 px-3 text-right">
+                  {isWtc ? 'D' : 'T'}
+                </th>
+                {isWtc ? (
+                  <>
+                    <th className="py-2.5 px-3 text-right">PTS</th>
+                    <th className="py-2.5 px-4 text-right">PCT%</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="py-2.5 px-3 text-right">NRR</th>
+                    <th className="py-2.5 px-4 text-right">PTS</th>
+                  </>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {rows.map((row, idx) => {
+                const team = teamsMap[row.teamId];
+                const qualifies = idx < qualifyCount;
+                return (
+                  <tr
+                    key={`${row.group ?? 'all'}_${row.teamId}`}
+                    className={qualifies ? 'bg-emerald-500/5' : ''}
+                  >
+                    <td className="py-2.5 px-4 font-mono text-xs text-slate-400">
+                      {idx + 1}
+                    </td>
+                    <td className="py-2.5 px-3 font-bold text-slate-100">
+                      <div className="flex items-center gap-2.5">
+                        <TeamLogo
+                          teamId={row.teamId}
+                          shortName={team?.shortName ?? 'TM'}
+                          size="sm"
+                        />
+                        <span>{team?.name ?? row.teamId}</span>
+                        {qualifies && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                            {isWtc
+                              ? 'FINAL'
+                              : activeTournament.formatType === 'IPL' && idx < 2
+                              ? 'Q1'
+                              : 'Q'}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-300">
+                      {row.matchesPlayed}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-emerald-400 font-semibold">
+                      {row.wins}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-rose-400">
+                      {row.losses}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-400">
+                      {isWtc ? row.draws ?? 0 : row.ties}
+                    </td>
+                    {isWtc ? (
+                      <>
+                        <td className="py-2.5 px-3 text-right text-slate-200 font-semibold">
+                          {row.points}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-extrabold text-amber-300">
+                          {(row.pct ?? 0).toFixed(2)}%
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="py-2.5 px-3 text-right font-mono text-xs text-slate-200">
+                          {row.netRunRate >= 0
+                            ? `+${row.netRunRate.toFixed(3)}`
+                            : row.netRunRate.toFixed(3)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-extrabold text-white">
+                          {row.points}
+                        </td>
+                      </>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
 
     const row1 = activeTournament.pointsTable[0];
     const row2 = activeTournament.pointsTable[1];
@@ -633,371 +965,685 @@ export function TournamentView({
       }
     }
 
+    const super8Groups = ['Super 8 Group 1', 'Super 8 Group 2'].filter((g) =>
+      activeTournament.pointsTable.some((e) => e.group === g)
+    );
+    const stage1Groups = ['Group A', 'Group B', 'Group C', 'Group D'].filter(
+      (g) => activeTournament.pointsTable.some((e) => e.group === g)
+    );
+
     return (
-      <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-xs uppercase tracking-wider text-emerald-400 font-bold">
-              {isBilateral
-                ? `${activeTournament.fixtures.length}-Match ${activeTournament.matchFormat} Bilateral Series`
-                : `${activeTournament.matchFormat} Tournament • ${activeTournament.teamIds.length} Teams`}
-            </div>
-            <h1 className="text-2xl font-extrabold mt-0.5">
-              {activeTournament.name}
-            </h1>
-          </div>
+      <div className={`min-h-screen p-4 sm:p-6 ${containerThemeClass}`}>
+        {showImportFixtures && (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-extrabold text-white">
+                    📥 Import Real-Life Fixtures
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Paste matchups line-by-line (e.g., <code>IND vs PAK</code>) or JSON array to replace upcoming schedule
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowImportFixtures(false)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setActiveSubTab('STANDINGS')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
-                activeSubTab === 'STANDINGS'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'bg-slate-900 text-slate-300 border border-slate-800'
-              }`}
-            >
-              {isBilateral ? 'Series Scoreline & Matches' : 'Points Table & Fixtures'}
-            </button>
-            <button
-              onClick={() => setActiveSubTab('STATS')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
-                activeSubTab === 'STATS'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'bg-slate-900 text-slate-300 border border-slate-800'
-              }`}
-            >
-              📊 {isBilateral ? 'Series Stats & Players' : 'Stats & Player Explorer'}
-            </button>
-            <button
-              onClick={() => setSelectedTournamentId(null)}
-              className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300 cursor-pointer"
-            >
-              {isBilateral ? '← All Bilateral Series' : '← All Tournaments'}
-            </button>
-          </div>
-        </div>
+              <textarea
+                rows={8}
+                value={importFixturesText}
+                onChange={(e) => {
+                  setImportFixturesText(e.target.value);
+                  setImportOverrideConsecutive(false);
+                }}
+                placeholder={`IND vs AUS\nENG vs SA\nNZ vs PAK`}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 font-mono text-xs text-white"
+              />
 
-        {activeTournament.status === 'COMPLETED' && (
-          <div className="bg-amber-500/15 border border-amber-500/50 rounded-2xl p-5 flex flex-col items-center justify-center gap-2 text-center">
-            <div className="text-xs uppercase tracking-widest text-amber-300 font-bold">
-              {isBilateral
-                ? champion
-                  ? '🏆 Bilateral Series Winners'
-                  : '🤝 Bilateral Series Tied'
-                : '🏆 Tournament Champions'}
+              {parsedImport?.error && (
+                <div className="text-xs text-rose-400 font-semibold">
+                  {parsedImport.error}
+                </div>
+              )}
+
+              {parsedImport &&
+                !parsedImport.error &&
+                parsedImport.consecutiveWarnings.length > 0 && (
+                  <div className="bg-amber-500/15 border border-amber-500/40 rounded-xl p-3 space-y-2 text-xs text-amber-200">
+                    <div className="font-bold">
+                      ⚠️ Consecutive League Match Warning:
+                    </div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                      {parsedImport.consecutiveWarnings.map((w, idx) => (
+                        <li key={idx}>{w}</li>
+                      ))}
+                    </ul>
+                    <label className="flex items-center gap-2 pt-1 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importOverrideConsecutive}
+                        onChange={(e) =>
+                          setImportOverrideConsecutive(e.target.checked)
+                        }
+                        className="accent-amber-400"
+                      />
+                      <span>Override consecutive-match rule and import anyway</span>
+                    </label>
+                  </div>
+                )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setShowImportFixtures(false)}
+                  className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  disabled={
+                    !parsedImport ||
+                    Boolean(parsedImport.error) ||
+                    parsedImport.pairs.length === 0 ||
+                    (parsedImport.consecutiveWarnings.length > 0 &&
+                      !importOverrideConsecutive)
+                  }
+                  onClick={handleConfirmImportFixtures}
+                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs cursor-pointer"
+                >
+                  Import {parsedImport?.pairs.length ?? 0} Fixtures →
+                </button>
+              </div>
             </div>
-            {champion ? (
-              <div className="flex items-center gap-3">
-                <TeamLogo
-                  teamId={champion.id}
-                  shortName={champion.shortName}
-                  size="lg"
-                />
-                <span className="text-2xl font-extrabold text-white">
-                  {champion.name}
-                </span>
-              </div>
-            ) : (
-              <div className="text-xl font-extrabold text-white">
-                {activeTournament.seriesResultText}
-              </div>
-            )}
-            {isBilateral && champion && activeTournament.seriesResultText && (
-              <div className="text-xs text-amber-200 font-semibold">
-                {activeTournament.seriesResultText}
-              </div>
-            )}
           </div>
         )}
 
-        {activeSubTab === 'STATS' ? (
-          <TournamentStats
-            tournament={activeTournament}
-            matches={tournamentMatches}
-            teams={teamsMap}
-            players={players}
-          />
-        ) : (
-          <>
-            {isBilateral && row1 && row2 ? (
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <TeamLogo
-                      teamId={row1.teamId}
-                      shortName={t1?.shortName ?? 'T1'}
-                      size="lg"
-                    />
-                    <div>
-                      <div className="font-extrabold text-base sm:text-lg text-white">
-                        {t1?.name}
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        {row1.wins}W • {row1.losses}L
-                        {activeTournament.matchFormat === 'TEST'
-                          ? ` • ${row1.draws ?? 0}D`
-                          : ` • ${row1.ties}T`}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="px-5 py-2.5 rounded-2xl bg-slate-950 border border-slate-800 text-center">
-                    <div className="text-2xl sm:text-3xl font-black tracking-wider text-emerald-400">
-                      {row1.wins} — {row2.wins}
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
-                      {liveBilateralStanding}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 sm:flex-row-reverse sm:text-right">
-                    <TeamLogo
-                      teamId={row2.teamId}
-                      shortName={t2?.shortName ?? 'T2'}
-                      size="lg"
-                    />
-                    <div>
-                      <div className="font-extrabold text-base sm:text-lg text-white">
-                        {t2?.name}
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        {row2.wins}W • {row2.losses}L
-                        {activeTournament.matchFormat === 'TEST'
-                          ? ` • ${row2.draws ?? 0}D`
-                          : ` • ${row2.ties}T`}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-                  <span className="font-bold text-sm text-slate-100">
-                    Points Table & Net Run Rate (NRR)
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    {activeTournament.formatType === 'IPL'
-                      ? 'Top 2 → Qualifier 1 • #3 & #4 → Eliminator'
-                      : `Top ${
-                          activeTournament.pointsTable.length >= 4 ? '4' : '2'
-                        } qualify for Knockouts`}
-                  </span>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="text-xs uppercase bg-slate-950/60 text-slate-400 border-b border-slate-800">
-                      <tr>
-                        <th className="py-2.5 px-4">#</th>
-                        <th className="py-2.5 px-3">Team</th>
-                        <th className="py-2.5 px-3 text-right">P</th>
-                        <th className="py-2.5 px-3 text-right">W</th>
-                        <th className="py-2.5 px-3 text-right">L</th>
-                        <th className="py-2.5 px-3 text-right">T</th>
-                        <th className="py-2.5 px-3 text-right">NRR</th>
-                        <th className="py-2.5 px-4 text-right">PTS</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/70">
-                      {activeTournament.pointsTable.map((row, idx) => {
-                        const team = teamsMap[row.teamId];
-                        const qualifies =
-                          idx <
-                          (activeTournament.pointsTable.length >= 4 ? 4 : 2);
-                        return (
-                          <tr
-                            key={row.teamId}
-                            className={qualifies ? 'bg-emerald-500/5' : ''}
-                          >
-                            <td className="py-2.5 px-4 font-mono text-xs text-slate-400">
-                              {idx + 1}
-                            </td>
-                            <td className="py-2.5 px-3 font-bold text-slate-100">
-                              <div className="flex items-center gap-2.5">
-                                <TeamLogo
-                                  teamId={row.teamId}
-                                  shortName={team?.shortName ?? 'TM'}
-                                  size="sm"
-                                />
-                                <span>{team?.name ?? row.teamId}</span>
-                                {qualifies && (
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
-                                    {activeTournament.formatType === 'IPL' &&
-                                    idx < 2
-                                      ? 'Q1'
-                                      : 'Q'}
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-slate-300">
-                              {row.matchesPlayed}
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-emerald-400 font-semibold">
-                              {row.wins}
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-rose-400">
-                              {row.losses}
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-slate-400">
-                              {row.ties}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-xs text-slate-200">
-                              {row.netRunRate >= 0
-                                ? `+${row.netRunRate.toFixed(3)}`
-                                : row.netRunRate.toFixed(3)}
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-extrabold text-white">
-                              {row.points}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* Fixtures List */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-800 font-bold text-sm text-slate-100">
+        <div className="max-w-5xl mx-auto space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div
+                className={`text-xs uppercase tracking-wider font-bold ${
+                  isIplTournamentView ? 'text-amber-300' : 'text-emerald-400'
+                }`}
+              >
+                {isIplTournamentView && '🏆 IPL OFFICIAL BROADCAST • '}
                 {isBilateral
-                  ? `Series Schedule & Results (${activeTournament.fixtures.length} Matches)`
-                  : `Fixtures & Results (${activeTournament.fixtures.length} Matches)`}
+                  ? `${activeTournament.fixtures.length}-Match ${activeTournament.matchFormat} Bilateral Series`
+                  : `${activeTournament.matchFormat} Tournament • ${activeTournament.teamIds.length} Teams`}
               </div>
+              <h1 className="text-2xl font-extrabold mt-0.5">
+                {activeTournament.name}
+              </h1>
+            </div>
 
-              <div className="divide-y divide-slate-800/70">
-                {activeTournament.fixtures.map((fix) => {
-                  const tA = teamsMap[fix.teamAId];
-                  const tB = teamsMap[fix.teamBId];
-                  const isSimming = simulatingFixtureId === fix.id;
-                  const linkedMatch = tournamentMatches.find(
-                    (m) => m.id === fix.matchId
-                  );
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setActiveSubTab('STANDINGS')}
+                className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                  activeSubTab === 'STANDINGS'
+                    ? isIplTournamentView
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-900 text-slate-300 border border-slate-800'
+                }`}
+              >
+                {isBilateral
+                  ? 'Series Scoreline & Matches'
+                  : 'Points Table & Fixtures'}
+              </button>
+              <button
+                onClick={() => setActiveSubTab('STATS')}
+                className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                  activeSubTab === 'STATS'
+                    ? isIplTournamentView
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-900 text-slate-300 border border-slate-800'
+                }`}
+              >
+                📊{' '}
+                {isBilateral
+                  ? 'Series Stats & Players'
+                  : 'Stats & Player Explorer'}
+              </button>
+              <button
+                onClick={() =>
+                  handleDeleteEvent(activeTournament.id, activeTournament.name)
+                }
+                className="px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-bold cursor-pointer"
+              >
+                🗑️ Delete
+              </button>
+              <button
+                onClick={() => setSelectedTournamentId(null)}
+                className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300 cursor-pointer"
+              >
+                {isBilateral
+                  ? '← All Bilateral Series'
+                  : '← All Tournaments'}
+              </button>
+            </div>
+          </div>
 
-                  return (
-                    <div
-                      key={fix.id}
-                      onClick={() => {
-                        if (fix.status === 'COMPLETED' && fix.matchId) {
-                          onViewMatchScorecard(
-                            fix.matchId,
-                            activeTournament.id
-                          );
-                        }
-                      }}
-                      className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        fix.status === 'COMPLETED' && fix.matchId
-                          ? 'hover:bg-slate-800/50 cursor-pointer transition'
-                          : ''
-                      }`}
+          {reorderAlert && (
+            <div className="bg-rose-500/20 border border-rose-400/60 text-rose-200 px-4 py-3 rounded-xl text-xs font-bold">
+              ⚠️ {reorderAlert}
+            </div>
+          )}
+
+          {activeTournament.status === 'COMPLETED' && (
+            <div className="bg-amber-500/15 border border-amber-500/50 rounded-2xl p-5 flex flex-col items-center justify-center gap-2 text-center">
+              <div className="text-xs uppercase tracking-widest text-amber-300 font-bold">
+                {isBilateral
+                  ? champion
+                    ? '🏆 Bilateral Series Winners'
+                    : '🤝 Bilateral Series Tied'
+                  : isWtc
+                  ? '🏆 ICC World Test Championship Mace Winners'
+                  : '🏆 Tournament Champions'}
+              </div>
+              {champion ? (
+                <div className="flex items-center gap-3">
+                  <TeamLogo
+                    teamId={champion.id}
+                    shortName={champion.shortName}
+                    size="lg"
+                  />
+                  <span className="text-2xl font-extrabold text-white">
+                    {champion.name}
+                  </span>
+                </div>
+              ) : (
+                <div className="text-xl font-extrabold text-white">
+                  {activeTournament.seriesResultText}
+                </div>
+              )}
+              {activeTournament.seriesResultText && (
+                <div className="text-xs text-amber-200 font-semibold">
+                  {activeTournament.seriesResultText}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeSubTab === 'STATS' ? (
+            <TournamentStats
+              tournament={activeTournament}
+              matches={tournamentMatches}
+              teams={teamsMap}
+              players={players}
+            />
+          ) : (
+            <>
+              {isWtc && activeTournament.status === 'ACTIVE' && (
+                <div className="bg-slate-900 border border-indigo-500/40 rounded-2xl p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs uppercase tracking-wider text-indigo-300 font-bold">
+                        WTC Cycle Schedule Builder
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        Curate bilateral Test series between Test-playing nations, then schedule the WTC Final (#1 vs #2 on PCT%).
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowWtcAddSeries((prev) => !prev)}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+                      >
+                        {showWtcAddSeries
+                          ? 'Close Series Form'
+                          : '+ Add WTC Test Series'}
+                      </button>
+                      {!hasWtcFinal &&
+                        activeTournament.fixtures.some(
+                          (f) => f.status === 'COMPLETED'
+                        ) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              scheduleWtcFinal(activeTournament.id)
+                            }
+                            className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer"
+                          >
+                            🏆 Schedule WTC Final (#1 vs #2)
+                          </button>
+                        )}
+                    </div>
+                  </div>
+
+                  {showWtcAddSeries && (
+                    <form
+                      onSubmit={handleAddWtcSeriesSubmit}
+                      className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-800 items-end"
                     >
                       <div>
-                        <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                          <span>
-                            {isBilateral
-                              ? `${activeTournament.matchFormat} #${fix.matchNumber}`
-                              : `Match ${fix.matchNumber}`}
-                          </span>
-                          <span>•</span>
-                          <span
-                            className={
-                              fix.stage !== 'GROUP' && fix.stage !== 'BILATERAL'
-                                ? 'text-amber-400 font-bold'
-                                : ''
-                            }
-                          >
-                            {fix.stage === 'BILATERAL'
-                              ? 'BILATERAL SERIES'
-                              : fix.stage.replace('_', ' ')}
-                          </span>
-                        </div>
-                        <div className="text-sm font-bold text-white mt-1 flex items-center gap-2 flex-wrap">
-                          <TeamLogo
-                            teamId={fix.teamAId}
-                            shortName={tA?.shortName ?? 'A'}
-                            size="sm"
-                          />
-                          <span>{tA?.name ?? 'Team A'}</span>
-                          <span className="text-slate-500 text-xs">vs</span>
-                          <TeamLogo
-                            teamId={fix.teamBId}
-                            shortName={tB?.shortName ?? 'B'}
-                            size="sm"
-                          />
-                          <span>{tB?.name ?? 'Team B'}</span>
-                        </div>
-                        {linkedMatch && linkedMatch.inningsList.length >= 2 && (
-                          <div className="text-xs text-slate-400 mt-1 font-mono">
-                            {linkedMatch.inningsList
-                              .map(
-                                (inn) =>
-                                  `${
-                                    teamsMap[inn.battingTeamId]?.shortName
-                                  } ${inn.runs}/${inn.wickets} (${inn.overs} ov)`
-                              )
-                              .join(' • ')}
-                          </div>
-                        )}
-                        {fix.result && (
-                          <div className="text-xs text-emerald-400 font-semibold mt-0.5">
-                            {fix.result}
-                          </div>
-                        )}
+                        <label className="text-[11px] uppercase text-slate-400 font-semibold block mb-1">
+                          Home Nation
+                        </label>
+                        <select
+                          value={wtcTeamA}
+                          onChange={(e) => setWtcTeamA(e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs font-bold text-white"
+                        >
+                          {wtcEligibleTeams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
                       </div>
 
-                      <div
-                        className="flex flex-wrap items-center gap-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {fix.status === 'COMPLETED' ? (
-                          fix.matchId ? (
-                            <button
-                              onClick={() =>
-                                onViewMatchScorecard(
-                                  fix.matchId!,
-                                  activeTournament.id
-                                )
-                              }
-                              className="px-3.5 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
-                            >
-                              View Scorecard →
-                            </button>
-                          ) : (
-                            <span className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">
-                              Completed
-                            </span>
-                          )
-                        ) : (
-                          <>
-                            <button
-                              onClick={() => handlePlayOrSetupFixture(fix.id)}
-                              className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
-                            >
-                              {fix.status === 'LIVE'
-                                ? 'Resume Live'
-                                : 'Select XI & Play / Sim'}
-                            </button>
-                            <button
-                              disabled={Boolean(simulatingFixtureId)}
-                              onClick={() => handleInstantSim(fix.id)}
-                              className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-semibold text-xs border border-slate-700 cursor-pointer"
-                              title="Simulate immediately using default balanced Playing XIs"
-                            >
-                              {isSimming ? 'Simulating...' : '⚡ Instant Sim'}
-                            </button>
-                          </>
-                        )}
+                      <div>
+                        <label className="text-[11px] uppercase text-slate-400 font-semibold block mb-1">
+                          Touring Nation
+                        </label>
+                        <select
+                          value={wtcTeamB}
+                          onChange={(e) => setWtcTeamB(e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs font-bold text-white"
+                        >
+                          {wtcEligibleTeams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] uppercase text-slate-400 font-semibold block mb-1">
+                          Number of Tests
+                        </label>
+                        <select
+                          value={wtcNumTests}
+                          onChange={(e) =>
+                            setWtcNumTests(Number(e.target.value))
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs font-bold text-white"
+                        >
+                          {[2, 3, 4, 5].map((n) => (
+                            <option key={n} value={n}>
+                              {n}-Test Series
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] uppercase text-slate-400 font-semibold block mb-1">
+                          Series Name (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={wtcSeriesLabel}
+                          onChange={(e) => setWtcSeriesLabel(e.target.value)}
+                          placeholder="e.g., Border-Gavaskar Trophy"
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-4 flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={wtcTeamA === wtcTeamB}
+                          className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs cursor-pointer"
+                        >
+                          Add {wtcNumTests}-Test Series →
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {isBilateral && row1 && row2 ? (
+                <div className={`border rounded-2xl p-5 space-y-4 ${cardThemeClass}`}>
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <TeamLogo
+                        teamId={row1.teamId}
+                        shortName={t1?.shortName ?? 'T1'}
+                        size="lg"
+                      />
+                      <div>
+                        <div className="font-extrabold text-base sm:text-lg text-white">
+                          {t1?.name}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {row1.wins}W • {row1.losses}L
+                          {activeTournament.matchFormat === 'TEST'
+                            ? ` • ${row1.draws ?? 0}D`
+                            : ` • ${row1.ties}T`}
+                        </div>
                       </div>
                     </div>
-                  );
-                })}
+
+                    <div className="px-5 py-2.5 rounded-2xl bg-slate-950 border border-slate-800 text-center">
+                      <div className="text-2xl sm:text-3xl font-black tracking-wider text-emerald-400">
+                        {row1.wins} — {row2.wins}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {liveBilateralStanding}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 sm:flex-row-reverse sm:text-right">
+                      <TeamLogo
+                        teamId={row2.teamId}
+                        shortName={t2?.shortName ?? 'T2'}
+                        size="lg"
+                      />
+                      <div>
+                        <div className="font-extrabold text-base sm:text-lg text-white">
+                          {t2?.name}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {row2.wins}W • {row2.losses}L
+                          {activeTournament.matchFormat === 'TEST'
+                            ? ` • ${row2.draws ?? 0}D`
+                            : ` • ${row2.ties}T`}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : isMultiGroupT20Wc ? (
+                <div className="space-y-4">
+                  {super8Groups.length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {super8Groups.map((gName) =>
+                        renderStandingsTable(
+                          gName,
+                          'Top 2 advance to Semi-Finals',
+                          activeTournament.pointsTable.filter(
+                            (e) => e.group === gName
+                          ),
+                          2
+                        )
+                      )}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {stage1Groups.map((gName) =>
+                      renderStandingsTable(
+                        `Stage 1 — ${gName}`,
+                        'Top 2 advance to Super 8s',
+                        activeTournament.pointsTable.filter(
+                          (e) => e.group === gName
+                        ),
+                        2
+                      )
+                    )}
+                  </div>
+                </div>
+              ) : (
+                renderStandingsTable(
+                  isWtc
+                    ? 'WTC Standings (Ranked by PCT%)'
+                    : 'Points Table & Net Run Rate (NRR)',
+                  isWtc
+                    ? 'Top 2 advance to WTC Final (12W / 6T / 4D / 0L)'
+                    : activeTournament.formatType === 'IPL'
+                    ? 'Top 2 → Qualifier 1 • #3 & #4 → Eliminator'
+                    : activeTournament.formatType === 'BBL'
+                    ? 'Top 2 → Qualifier • #3 & #4 → Knockout'
+                    : `Top ${
+                        activeTournament.pointsTable.length >= 4 ? '4' : '2'
+                      } qualify for Knockouts`,
+                  activeTournament.pointsTable,
+                  isWtc
+                    ? 2
+                    : activeTournament.pointsTable.length >= 4
+                    ? 4
+                    : 2
+                )
+              )}
+
+              <div className={`border rounded-2xl overflow-hidden ${cardThemeClass}`}>
+                <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-sm text-slate-100">
+                    {isBilateral
+                      ? `Series Schedule & Results (${activeTournament.fixtures.length} Matches)`
+                      : `Fixtures & Results (${activeTournament.fixtures.length} Matches)`}
+                  </span>
+                  {!isBilateral && activeTournament.status === 'ACTIVE' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowImportFixtures(true)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-sky-300 cursor-pointer"
+                    >
+                      📥 Import Real-Life Fixtures
+                    </button>
+                  )}
+                </div>
+
+                {activeTournament.fixtures.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-400">
+                    No Test series added yet. Click{' '}
+                    <strong className="text-emerald-400">
+                      + Add WTC Test Series
+                    </strong>{' '}
+                    above to schedule bilateral Test matches.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-800/70">
+                    {activeTournament.fixtures.map((fix, idx) => {
+                      const tA = teamsMap[fix.teamAId];
+                      const tB = teamsMap[fix.teamBId];
+                      const isSimming = simulatingFixtureId === fix.id;
+                      const linkedMatch = tournamentMatches.find(
+                        (m) => m.id === fix.matchId
+                      );
+
+                      const canMoveUp =
+                        fix.status === 'UPCOMING' &&
+                        idx > 0 &&
+                        activeTournament.fixtures[idx - 1]?.status ===
+                          'UPCOMING';
+                      const canMoveDown =
+                        fix.status === 'UPCOMING' &&
+                        idx < activeTournament.fixtures.length - 1;
+
+                      return (
+                        <div
+                          key={fix.id}
+                          onClick={() => {
+                            if (fix.status === 'COMPLETED' && fix.matchId) {
+                              onViewMatchScorecard(
+                                fix.matchId,
+                                activeTournament.id
+                              );
+                            }
+                          }}
+                          className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                            fix.status === 'COMPLETED' && fix.matchId
+                              ? 'hover:bg-slate-800/50 cursor-pointer transition'
+                              : ''
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-slate-400 font-semibold flex-wrap">
+                              <span>
+                                {isBilateral
+                                  ? `${activeTournament.matchFormat} #${fix.matchNumber}`
+                                  : `Match ${fix.matchNumber}`}
+                              </span>
+                              <span>•</span>
+                              <span
+                                className={
+                                  fix.stage !== 'GROUP' &&
+                                  fix.stage !== 'WTC_SERIES' &&
+                                  fix.stage !== 'BILATERAL'
+                                    ? 'text-amber-400 font-bold'
+                                    : ''
+                                }
+                              >
+                                {fix.seriesLabel
+                                  ? fix.seriesLabel
+                                  : fix.group
+                                  ? fix.group
+                                  : fix.stage === 'BILATERAL'
+                                  ? 'BILATERAL SERIES'
+                                  : fix.stage.replace('_', ' ')}
+                              </span>
+                            </div>
+                            <div className="text-sm font-bold text-white mt-1 flex items-center gap-2 flex-wrap">
+                              <TeamLogo
+                                teamId={fix.teamAId}
+                                shortName={tA?.shortName ?? 'A'}
+                                size="sm"
+                              />
+                              <span>{tA?.name ?? 'Team A'}</span>
+                              <span className="text-slate-500 text-xs">vs</span>
+                              <TeamLogo
+                                teamId={fix.teamBId}
+                                shortName={tB?.shortName ?? 'B'}
+                                size="sm"
+                              />
+                              <span>{tB?.name ?? 'Team B'}</span>
+                            </div>
+                            {linkedMatch &&
+                              linkedMatch.inningsList.length >= 2 && (
+                                <div className="text-xs text-slate-400 mt-1 font-mono">
+                                  {linkedMatch.inningsList
+                                    .map(
+                                      (inn) =>
+                                        `${
+                                          teamsMap[inn.battingTeamId]?.shortName
+                                        } ${inn.runs}/${inn.wickets} (${
+                                          inn.overs
+                                        } ov)`
+                                    )
+                                    .join(' • ')}
+                                </div>
+                              )}
+                            {fix.result && (
+                              <div className="text-xs text-emerald-400 font-semibold mt-0.5">
+                                {fix.result}
+                              </div>
+                            )}
+                          </div>
+
+                          <div
+                            className="flex flex-wrap items-center gap-2"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {fix.status === 'UPCOMING' && !isBilateral && (
+                              <div className="flex items-center gap-1 mr-1">
+                                <button
+                                  type="button"
+                                  disabled={!canMoveUp}
+                                  onClick={() =>
+                                    handleMoveFixture(fix.id, idx - 1)
+                                  }
+                                  className="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-xs text-slate-200 cursor-pointer"
+                                  title="Move Up"
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canMoveDown}
+                                  onClick={() =>
+                                    handleMoveFixture(fix.id, idx + 1)
+                                  }
+                                  className="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-xs text-slate-200 cursor-pointer"
+                                  title="Move Down"
+                                >
+                                  ↓
+                                </button>
+                                <select
+                                  aria-label="Move to match position"
+                                  value={idx}
+                                  onChange={(e) =>
+                                    handleMoveFixture(
+                                      fix.id,
+                                      Number(e.target.value)
+                                    )
+                                  }
+                                  className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-slate-300"
+                                  title="Move to Match #X"
+                                >
+                                  {activeTournament.fixtures.map((fOpt, i) => (
+                                    <option
+                                      key={fOpt.id}
+                                      value={i}
+                                      disabled={fOpt.status !== 'UPCOMING'}
+                                    >
+                                      #{i + 1}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                            {fix.status === 'COMPLETED' ? (
+                              fix.matchId ? (
+                                <button
+                                  onClick={() =>
+                                    onViewMatchScorecard(
+                                      fix.matchId!,
+                                      activeTournament.id
+                                    )
+                                  }
+                                  className="px-3.5 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
+                                >
+                                  View Scorecard →
+                                </button>
+                              ) : (
+                                <span className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">
+                                  Completed
+                                </span>
+                              )
+                            ) : (
+                              <>
+                                <button
+                                  onClick={() =>
+                                    handlePlayOrSetupFixture(fix.id)
+                                  }
+                                  className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+                                >
+                                  {fix.status === 'LIVE'
+                                    ? 'Resume Live'
+                                    : 'Select XI & Play / Sim'}
+                                </button>
+                                {isSimming ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleStopFixtureSim(fix.id)
+                                    }
+                                    className="px-3 py-2 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-extrabold text-xs cursor-pointer"
+                                  >
+                                    ⏹ Stop Sim
+                                  </button>
+                                ) : (
+                                  <button
+                                    disabled={Boolean(simulatingFixtureId)}
+                                    onClick={() => handleInstantSim(fix.id)}
+                                    className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-semibold text-xs border border-slate-700 cursor-pointer"
+                                  >
+                                    ⚡ Instant Sim
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </div>
     );
   }
@@ -1012,7 +1658,7 @@ export function TournamentView({
           <p className="text-xs text-slate-400">
             {isBilateralMode
               ? 'Head-to-Head T20I, ODI & Test Tours'
-              : 'IPL 2026 (Playoffs) • 2026 T20 WC • 2023 ODI WC'}
+              : 'IPL • BBL • ICC WTC (2025–27) • 2026 T20 WC (20 Teams) • 2023 ODI WC'}
           </p>
         </div>
 
@@ -1045,8 +1691,8 @@ export function TournamentView({
           </div>
           <p className="text-xs text-slate-400">
             {isBilateralMode
-              ? 'Start a 2, 3, 4, 5, or 7-match T20, ODI, or Test series between two teams with Playing XI selection, series scorelines, and player leaderboards.'
-              : 'Start an IPL 2026 season (with Qualifier 1, Eliminator, Qualifier 2 & Final) or an ICC World Cup with full Playing XI selection, stats, and scorecards.'}
+              ? 'Start a 2, 3, 4, 5, or 7-match T20, ODI, or Test series between two teams.'
+              : 'Start an IPL season, BBL, ICC World Test Championship (2025–27), 20-Team T20 WC, or 10-Team ODI WC.'}
           </p>
           <button
             onClick={handleOpenCreate}
@@ -1068,7 +1714,7 @@ export function TournamentView({
               (f) => f.status === 'COMPLETED'
             ).length;
             return (
-              <button
+              <div
                 key={t.id}
                 onClick={() => {
                   setSelectedTournamentId(t.id);
@@ -1083,16 +1729,26 @@ export function TournamentView({
                     {t.fixtures.length} Matches Played
                   </div>
                 </div>
-                <span
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                    t.status === 'COMPLETED'
-                      ? 'bg-amber-500/20 text-amber-300'
-                      : 'bg-emerald-500/20 text-emerald-300'
-                  }`}
-                >
-                  {t.status}
-                </span>
-              </button>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                      t.status === 'COMPLETED'
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
+                  >
+                    {t.status}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => handleDeleteEvent(t.id, t.name, e)}
+                    className="p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs cursor-pointer"
+                    title="Delete"
+                  >
+                    🗑️
+                  </button>
+                </div>
+              </div>
             );
           })}
         </div>

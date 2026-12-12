@@ -1,1 +1,32 @@
 @import "tailwindcss";
+
+/* EA Sports Cricket 07 Retro Arcade Broadcast Theme */
+.theme-ea-2007 {
+  background: radial-gradient(circle at top, #0d2a5c 0%, #061533 65%, #030b1c 100%);
+  color: #f8fafc;
+}
+
+.theme-ea-2007 .ea-card {
+  background: linear-gradient(180deg, #0e2e66 0%, #081c42 100%);
+  border: 2px solid #eab308;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(250, 204, 21, 0.35);
+}
+
+.theme-ea-2007 .ea-header {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #facc15;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+}
+
+/* Automatic IPL Official Broadcast Theme */
+.theme-ipl-broadcast {
+  background: radial-gradient(circle at top, #171f5e 0%, #0b1033 60%, #06081a 100%);
+  color: #ffffff;
+}
+
+.theme-ipl-broadcast .ipl-card {
+  background: linear-gradient(145deg, rgba(22, 31, 92, 0.94) 0%, rgba(12, 17, 54, 0.96) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  box-shadow: 0 8px 28px rgba(6, 8, 26, 0.75);
+}

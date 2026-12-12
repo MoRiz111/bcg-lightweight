@@ -1,4 +1,25 @@
 To Do :
+- while simulating, there should be an option to stop it,
+  in the middle (for all simulation, like innings, full day, etc.)
+- no free hit in test matches
+- auto-select M.O.M. for all matches (maybe if I don't like it, I could 
+  change them, get the rules of how it is selected)
+
+Rough : 
+- 5th item - I think you left out Italy and UAE, I don't how we need to add 2
+  team on top of the 8 you already suggested, (while for the last team you gave
+  me the option of Italy, PNG, Uganda), I will go with Itlay to replicate real life,
+  and compulsorily add UAE.
+  I think the reason is all present Bangladesh is not in tournament, so we will be
+  having 21 teams in our application.
+
+Commit 9 : 
+Phase 4 : 
+
+
+
+Commit 8 : 
+Phase 3 : 
 - in manage squads stats, stats are shown only for international in different format,
   not for t20 franchise leagues, there should be a clubbed stat for t20 franchise leagues,
   (currently only IPL is present, in future, maybe we can add big-bash). This should be 
@@ -6,7 +27,6 @@ To Do :
   stats of IPL, or BBL teams, for stats only the IPL/BBL stats need to be shown respectively.
   I think since the newest BBL league has started, you can add that tournament too with
   the latest avaialbe squads.
-
 - during tournaments/billateral series, while picking the playing 11, get the playing 11
   selected for the last match. Don't always give the default playing 11.
 - run out frequency is way higher , need to reduce that
@@ -27,14 +47,30 @@ To Do :
   update its working in the readme file
 - have custom UI changeable between the present one/ EA 2007/(toggleable in the home page), and  for IPL have IPL UI
 - add WTC tournament (with the latest cycle)
-
-
-Rough : 
-- In 4th, while presenting a default playing XI, always inlcude that team's C, VC, and WK
+- the WTC tournament is being played wrongly, instead of generating fixtures,
+  when the tournament is created, inside it the user should be able to add billateral
+  test series between 2 teams, and they would be calculated for WTC points table.
+- currently every BBL team is having only 11/12 players, increase it to 15 players
+  for all teams.
+- for any tournament allow the fixtures to be moved, for example moving match 15 to match 1.
+  but I should be restricted to having a team play 2 consecutive matches simulatenously 
+  (except for non-league matches like qualifier, final, etc) or if there is a way to import
+  real life tournament fixtures, it would be good, as my aim is to replicate fixtures from
+  real life
+- every where for BBL it is mentioned as BBL|16, this is not needed, just BBL is enough.
+- in squads for IPL teams have only IPL, not IPL Franchise and similarly only BBL
+- in tournaments the 2023 world cup format doesn't replicate the real life format, as
+  it had only 10 participating teams, as single league table with top 4 playing semis
+- the 2026 t20 world cup is also not in real life format as it had 20 teams in real life,
+  so please add those teams in our application, and have the tournament in that exact
+  format, like 4 groups, then super 8s, then knockouts. So, the extra teams are also
+  add
+  Also, for non-test nations, do not have test squad for them. And they should be shown
+  as an option in WTC tournament.
 
 
 Commit 7 :
-Phase 1 :
+Phase 2 :
 - have dynamic calculations for no. of overs in a day in test match
 - notify the end of the day
 - have simulation for 1 day

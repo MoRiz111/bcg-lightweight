@@ -61,13 +61,32 @@ const TEST_OUTCOMES: WeightedOutcome[] = [
   { weight: 1.8, outcome: { runs: 0, extrasType: null, extraRuns: 0, isWicket: true } },
 ];
 
-const DISMISSAL_WEIGHTS: { type: DismissalType; weight: number }[] = [
-  { type: 'CAUGHT', weight: 56 },
-  { type: 'BOWLED', weight: 20 },
-  { type: 'LBW', weight: 14 },
-  { type: 'RUN_OUT', weight: 6 },
-  { type: 'STUMPED', weight: 3 },
-  { type: 'HIT_WICKET', weight: 1 },
+// Format-specific dismissal distributions (each summing to 100.0 units)
+const T20_DISMISSAL_WEIGHTS: { type: DismissalType; weight: number }[] = [
+  { type: 'CAUGHT', weight: 58.0 },
+  { type: 'BOWLED', weight: 20.5 },
+  { type: 'LBW', weight: 14.0 },
+  { type: 'RUN_OUT', weight: 3.5 },
+  { type: 'STUMPED', weight: 3.5 },
+  { type: 'HIT_WICKET', weight: 0.5 },
+];
+
+const ODI_DISMISSAL_WEIGHTS: { type: DismissalType; weight: number }[] = [
+  { type: 'CAUGHT', weight: 56.75 },
+  { type: 'BOWLED', weight: 21.0 },
+  { type: 'LBW', weight: 16.5 },
+  { type: 'RUN_OUT', weight: 2.75 },
+  { type: 'STUMPED', weight: 2.5 },
+  { type: 'HIT_WICKET', weight: 0.5 },
+];
+
+const TEST_DISMISSAL_WEIGHTS: { type: DismissalType; weight: number }[] = [
+  { type: 'CAUGHT', weight: 57.7 },
+  { type: 'BOWLED', weight: 21.0 },
+  { type: 'LBW', weight: 18.25 },
+  { type: 'RUN_OUT', weight: 1.25 },
+  { type: 'STUMPED', weight: 1.5 },
+  { type: 'HIT_WICKET', weight: 0.3 },
 ];
 
 function pickWeighted<T>(items: { weight: number; value: T }[]): T {
@@ -94,8 +113,15 @@ export function rollBallOutcome(format: MatchFormat): DeliveryOutcome {
 
   if (!chosen.isWicket) return { ...chosen };
 
+  const dismissalTable =
+    format === 'T20'
+      ? T20_DISMISSAL_WEIGHTS
+      : format === 'ODI'
+      ? ODI_DISMISSAL_WEIGHTS
+      : TEST_DISMISSAL_WEIGHTS;
+
   const dismissalType = pickWeighted(
-    DISMISSAL_WEIGHTS.map((d) => ({ weight: d.weight, value: d.type }))
+    dismissalTable.map((d) => ({ weight: d.weight, value: d.type }))
   );
 
   return {
@@ -110,16 +136,6 @@ export interface DrsTriggerCheck {
   reason?: DrsReason;
 }
 
-/**
- * Evaluates whether the Batting or Bowling team triggers a DRS review on a delivery.
- * - Batting Team (Out given, battingDrsRemaining > 0):
- *     - LBW: 30%
- *     - Caught Behind (Caught by active wicketkeeper): 30%
- * - Bowling Team (Not Out given, bowlingDrsRemaining > 0):
- *     - Leg Bye: 20% (LBW)
- *     - Dot Ball (0 runs, no extras): 2% LBW, 2% Caught Behind
- *     - Wide Ball: 5% Caught Behind (edge to keeper)
- */
 export function evaluateDrsTrigger(params: {
   isWicket: boolean;
   effectiveDismissal?: DismissalType;
@@ -141,12 +157,11 @@ export function evaluateDrsTrigger(params: {
     bowlingDrsRemaining,
   } = params;
 
-  // Never trigger DRS on Free Hit deliveries (where only Run Out is legal)
   if (isFreeHit) {
     return { triggered: false };
   }
 
-  // A. Batting Team Reviews (challenging an "Out" decision)
+  // A. Batting Team Reviews (Out given, battingDrsRemaining > 0)
   if (isWicket) {
     if (battingDrsRemaining <= 0) return { triggered: false };
 
@@ -167,7 +182,7 @@ export function evaluateDrsTrigger(params: {
     return { triggered: false };
   }
 
-  // B. Bowling Team Reviews (challenging a "Not Out" decision)
+  // B. Bowling Team Reviews (Not Out given, bowlingDrsRemaining > 0)
   if (bowlingDrsRemaining <= 0) return { triggered: false };
 
   if (extrasType === 'LEG_BYE') {
@@ -197,12 +212,6 @@ export function evaluateDrsTrigger(params: {
   return { triggered: false };
 }
 
-/**
- * Third Umpire Verdict Resolution:
- * - 25% OVERTURNED (original decision reversed, review retained)
- * - 20% UMPIRES_CALL (original decision stands, review retained)
- * - 55% STRUCK_DOWN (original decision stands, reviewing team loses 1 review)
- */
 export function resolveDrsReview(): DrsVerdict {
   const r = Math.random();
   if (r < 0.25) return 'OVERTURNED';
@@ -210,9 +219,6 @@ export function resolveDrsReview(): DrsVerdict {
   return 'STRUCK_DOWN';
 }
 
-/**
- * Dynamically rolls the scheduled daily overs for a Test match day.
- */
 export function rollDynamicTestDailyOvers(): {
   overs: number;
   note: string;
