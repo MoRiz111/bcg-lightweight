@@ -625,10 +625,21 @@ export default function App() {
   const nonStriker = currentInnings.battingCard[match.state.nonStrikerId];
   const bowler = currentInnings.bowlingCard[match.state.currentBowlerId];
 
-  const activeCaptainId =
-    currentInnings.battingTeamId === match.teamAId
-      ? match.captainAId ?? teamsMap[match.teamAId]?.captainId
-      : match.captainBId ?? teamsMap[match.teamBId]?.captainId;
+  // Deterministic captain lookup per team
+  const getCaptainIdForTeam = (tId: string): string | undefined =>
+    tId === match.teamAId ? match.captainAId : match.captainBId;
+
+  const activeBattingCaptainId = getCaptainIdForTeam(
+    currentInnings.battingTeamId
+  );
+
+  // Single active wicketkeeper lookup per team
+  const getActiveKeeperIdForTeam = (tId: string): string => {
+    if (tId === currentInnings.battingTeamId) {
+      return currentInnings.activeWicketkeeperId;
+    }
+    return tId === match.teamAId ? match.wicketkeeperAId : match.wicketkeeperBId;
+  };
 
   const isIplMatch =
     match.teamAId.startsWith('ipl_') && match.teamBId.startsWith('ipl_');
@@ -770,7 +781,7 @@ export default function App() {
       : 'bg-rose-950/90 border-rose-400/70 text-rose-200';
 
   const allMatchParticipants = Array.from(
-    new Set([...match.playingXIA, ...match.playingXIB])
+    new Set([...(match.playingXIA ?? []), ...(match.playingXIB ?? [])])
   )
     .map((id) => playersMap[id])
     .filter((p): p is NonNullable<typeof p> => Boolean(p));
@@ -1039,7 +1050,7 @@ export default function App() {
                   >
                     <span>
                       {idx + 1}. {card.name}
-                      {id === activeCaptainId ? ' (c)' : ''}
+                      {id === activeBattingCaptainId ? ' (c)' : ''}
                       {id === activeKeeperId ? ' 🧤' : ''}
                     </span>
                     <span className="text-[11px] text-slate-400">
@@ -1420,7 +1431,13 @@ export default function App() {
             currentBowlerId={match.state.currentBowlerId}
             activeInningsNumber={currentInnings.inningsNumber}
             isMatchLive={match.status === 'LIVE' && !pendingTransition}
-            captainId={activeCaptainId}
+            teamAId={match.teamAId}
+            teamBId={match.teamBId}
+            captainId={activeBattingCaptainId}
+            captainAId={match.captainAId}
+            captainBId={match.captainBId}
+            wicketkeeperAId={match.wicketkeeperAId}
+            wicketkeeperBId={match.wicketkeeperBId}
           />
         ) : (
           <>
@@ -1481,9 +1498,10 @@ export default function App() {
                 <div className="flex justify-between font-bold text-emerald-400">
                   <span>
                     🏏 {striker?.name}
-                    {striker?.playerId === activeCaptainId ||
-                    playersMap[striker?.playerId]?.isCaptain
-                      ? ' (c)'
+                    {striker?.playerId === activeBattingCaptainId ? ' (c)' : ''}
+                    {striker?.playerId ===
+                    getActiveKeeperIdForTeam(currentInnings.battingTeamId)
+                      ? ' 🧤'
                       : ''}{' '}
                     *
                   </span>
@@ -1494,9 +1512,12 @@ export default function App() {
                 <div className="flex justify-between text-slate-300">
                   <span>
                     {nonStriker?.name}
-                    {nonStriker?.playerId === activeCaptainId ||
-                    playersMap[nonStriker?.playerId]?.isCaptain
+                    {nonStriker?.playerId === activeBattingCaptainId
                       ? ' (c)'
+                      : ''}
+                    {nonStriker?.playerId ===
+                    getActiveKeeperIdForTeam(currentInnings.battingTeamId)
+                      ? ' 🧤'
                       : ''}
                   </span>
                   <span>
@@ -1511,7 +1532,11 @@ export default function App() {
                 </div>
                 <div className="flex justify-between font-bold text-sky-400">
                   <span>
-                    ⚾ {bowler?.name}{' '}
+                    ⚾ {bowler?.name}
+                    {bowler?.playerId ===
+                    getCaptainIdForTeam(currentInnings.bowlingTeamId)
+                      ? ' (c)'
+                      : ''}{' '}
                     <span className="text-xs font-normal text-slate-400">
                       ({playersMap[bowler?.playerId]?.bowlingStyle ?? 'RM'})
                     </span>

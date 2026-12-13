@@ -1,10 +1,19 @@
 To Do :
+
+
+Rough : 
+
+Commit 10 :
+Fix : 
 - Bug Fix : captains selected during playing 11 selection, is not getting reflected
   in match in scorecard, another captain is randomly getting selected.
   sometimes the captain is not displayed at all
 - in current playing (in scorecard, select only 1 keeper)
+- Change the bowling overs spread - 
+  bowlers (compulsorily bowl) > bowling all-rounder/all-rounders (slightly less) > batting all-rounders (very less, might not even bowl) 
+- Still the captain error exists, in a scorecard, there is no mention of Captain, even though a captain is selected/assigneed
+  during playing 11 selection.
 
-Rough : 
 
 Commit 9 : 
 Phase 4 : 

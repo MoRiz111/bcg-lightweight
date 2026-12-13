@@ -12,6 +12,7 @@ import type {
   MatchFormat,
   MatchState,
   Player,
+  PlayerRole,
 } from '../types/cricket';
 import {
   evaluateDrsTrigger,
@@ -40,14 +41,8 @@ function getSquadIndex(playerId: string): number {
   return match ? parseInt(match[1], 10) : 999;
 }
 
-// Batting Order Hierarchy:
-// 1. BATTER / WICKETKEEPER (top/middle)
-// 2. BATTING_ALL_ROUNDER (middle-order #5-#6)
-// 3. ALL_ROUNDER (#6-#7)
-// 4. BOWLING_ALL_ROUNDER (#7-#8)
-// 5. BOWLER (#8-#11)
 export function sortRealisticBattingOrder(xi: Player[]): Player[] {
-  const rolePriority: Record<Player['role'], number> = {
+  const rolePriority: Record<PlayerRole, number> = {
     BATTER: 1,
     WICKETKEEPER: 1,
     BATTING_ALL_ROUNDER: 2,
@@ -163,23 +158,23 @@ export function buildBalancedPlayingXI(
     }
   }
 
-  const targetBowlers =
+  const targetPrimaryBowlers =
     allRounders.length + bowlingAllRounders.length >= 2 ? 4 : 5;
   for (const bowl of [...bowlers, ...bowlingAllRounders]) {
     const currentBowlers = selected.filter(
       (p) => p.role === 'BOWLER' || p.role === 'BOWLING_ALL_ROUNDER'
     ).length;
-    if (currentBowlers >= targetBowlers) break;
+    if (currentBowlers >= targetPrimaryBowlers) break;
     if (canPick(bowl)) pick(bowl);
   }
 
   const targetBattersAndKeepers = 5;
-  for (const bat of [...batters, ...keepers, ...battingAllRounders]) {
+  for (const bat of [...batters, ...battingAllRounders, ...keepers]) {
     const currentBatWkCount = selected.filter(
       (p) =>
         p.role === 'BATTER' ||
-        p.role === 'WICKETKEEPER' ||
-        p.role === 'BATTING_ALL_ROUNDER'
+        p.role === 'BATTING_ALL_ROUNDER' ||
+        p.role === 'WICKETKEEPER'
     ).length;
     if (currentBatWkCount >= targetBattersAndKeepers) break;
     if (canPick(bat)) pick(bat);
@@ -251,6 +246,13 @@ function buildInnings(
   });
 
   const initialDrsQuota = isSuperOver ? 1 : format === 'TEST' ? 3 : 2;
+  const resolvedSingleKeeperId =
+    uniqueBowlXI.find((p) => p.id === activeWicketkeeperId)?.id ??
+    uniqueBowlXI.find((p) => p.role === 'WICKETKEEPER' || p.isWicketkeeper)
+      ?.id ??
+    uniqueBowlXI[2]?.id ??
+    uniqueBowlXI[0]?.id ??
+    '';
 
   return {
     inningsNumber,
@@ -260,7 +262,6 @@ function buildInnings(
     wickets: 0,
     overs: 0,
     ballsInCurrentOver: 0,
-    wicketsTakenInBowling: 0,
     target,
     extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0, total: 0 },
     battingDrsRemaining: initialDrsQuota,
@@ -269,7 +270,7 @@ function buildInnings(
     bowlingCard,
     battingOrder: uniqueBatXI.map((p) => p.id),
     bowlingOrder: [],
-    activeWicketkeeperId,
+    activeWicketkeeperId: resolvedSingleKeeperId,
   };
 }
 
@@ -314,7 +315,6 @@ function recalculateTestDayTarget(state: MatchState): void {
   state.dayOversTarget = Math.max(minFloor, Math.min(98, rawEffective));
 }
 
-// ================= FORMAT-SPECIFIC PLAYER OF THE MATCH (M.O.M.) =================
 function inferWinningTeamId(
   match: Match,
   teamAName?: string,
@@ -371,10 +371,21 @@ export async function buildMomSummaryForPlayer(
   return parts.length > 0 ? `${name} — ${parts.join(' & ')}` : name;
 }
 
-export function computeMatchImpactScores(
-  match: Match,
-  winningTeamId?: string
-): Map<string, number> {
+export async function computeAndAssignPlayerOfTheMatch(
+  matchId: string
+): Promise<void> {
+  const match = await db.matches.get(matchId);
+  if (!match) return;
+  if (match.status !== 'COMPLETED' && match.status !== 'TIED') return;
+
+  const teamA = await db.teams.get(match.teamAId);
+  const teamB = await db.teams.get(match.teamBId);
+  const winningTeamId = inferWinningTeamId(
+    match,
+    teamA?.name,
+    teamB?.name
+  );
+
   const playerTeamLookup = new Map<string, string>();
   for (const pid of match.playingXIA) playerTeamLookup.set(pid, match.teamAId);
   for (const pid of match.playingXIB) playerTeamLookup.set(pid, match.teamBId);
@@ -382,18 +393,17 @@ export function computeMatchImpactScores(
   const candidateIds = Array.from(
     new Set([...match.playingXIA, ...match.playingXIB])
   );
+  if (candidateIds.length === 0) return;
 
   const scores = new Map<string, number>();
   for (const pid of candidateIds) {
-    const pts =
-      winningTeamId && playerTeamLookup.get(pid) === winningTeamId ? 6 : 0;
+    const pts = winningTeamId && playerTeamLookup.get(pid) === winningTeamId ? 6 : 0;
     scores.set(pid, pts);
   }
 
   const matchWicketsByPlayer = new Map<string, number>();
 
   for (const inn of match.inningsList) {
-    // Fielding points (identical across T20, ODI, and TEST)
     for (const card of Object.values(inn.battingCard)) {
       if (!card.isOut || !card.dismissalText) continue;
       const dText = card.dismissalText;
@@ -437,7 +447,6 @@ export function computeMatchImpactScores(
       }
     }
 
-    // Batting points per format
     for (const card of Object.values(inn.battingCard)) {
       if (!scores.has(card.playerId)) continue;
       const didBat = card.balls > 0 || card.runs > 0 || card.isOut;
@@ -482,7 +491,6 @@ export function computeMatchImpactScores(
       scores.set(card.playerId, (scores.get(card.playerId) ?? 0) + batPts);
     }
 
-    // Bowling points per format
     for (const card of Object.values(inn.bowlingCard)) {
       if (!scores.has(card.playerId)) continue;
       if (card.ballsBowled === 0 && card.wickets === 0) continue;
@@ -543,31 +551,6 @@ export function computeMatchImpactScores(
     }
   }
 
-  return scores;
-}
-
-export async function computeAndAssignPlayerOfTheMatch(
-  matchId: string
-): Promise<void> {
-  const match = await db.matches.get(matchId);
-  if (!match) return;
-  if (match.status !== 'COMPLETED' && match.status !== 'TIED') return;
-
-  const teamA = await db.teams.get(match.teamAId);
-  const teamB = await db.teams.get(match.teamBId);
-  const winningTeamId = inferWinningTeamId(
-    match,
-    teamA?.name,
-    teamB?.name
-  );
-
-  const candidateIds = Array.from(
-    new Set([...match.playingXIA, ...match.playingXIB])
-  );
-  if (candidateIds.length === 0) return;
-
-  const scores = computeMatchImpactScores(match, winningTeamId);
-
   let bestId = candidateIds[0];
   let bestScore = -Infinity;
   for (const pid of candidateIds) {
@@ -599,10 +582,13 @@ export async function setManualPlayerOfTheMatch(
   });
 }
 
-// Bowling Selection Hierarchy:
-// 1. Specialist BOWLER & BOWLING_ALL_ROUNDER (primary)
-// 2. ALL_ROUNDER (more bowling than BATTING_ALL_ROUNDER)
-// 3. BATTING_ALL_ROUNDER (lowest priority; ~15% fallback only when others unavailable/exhausted)
+/**
+ * Bowling workload & anti-starvation selection hierarchy:
+ * 1. BOWLER & BOWLING_ALL_ROUNDER (primary pool; specialist BOWLER receives catch-up priority when behind peers)
+ * 2. ALL_ROUNDER (fewer overs than primary bowlers, but higher priority than BATTING_ALL_ROUNDER)
+ * 3. BATTING_ALL_ROUNDER (lowest bowling priority; ~13% fallback only when primary/all-rounders are unavailable)
+ * 4. BATTER & activeWicketkeeperId (excluded unless no eligible bowler/all-rounder remains)
+ */
 export async function getNextSpellBowler(
   match: Match,
   justFinishedBowlerId: string,
@@ -644,60 +630,113 @@ export async function getNextSpellBowler(
 
   if (eligibleCards.length === 0) return justFinishedBowlerId;
 
-  const primaryPool = eligibleCards.filter((b) => {
-    const role = playerMap.get(b.playerId)?.role;
-    return role === 'BOWLER' || role === 'BOWLING_ALL_ROUNDER';
-  });
+  const specialistBowlers = eligibleCards.filter(
+    (b) => playerMap.get(b.playerId)?.role === 'BOWLER'
+  );
+  const bowlingAllRounders = eligibleCards.filter(
+    (b) => playerMap.get(b.playerId)?.role === 'BOWLING_ALL_ROUNDER'
+  );
+  const primaryPool = [...specialistBowlers, ...bowlingAllRounders];
 
-  const standardAllRounderPool = eligibleCards.filter(
+  const standardAllRounders = eligibleCards.filter(
     (b) => playerMap.get(b.playerId)?.role === 'ALL_ROUNDER'
   );
 
-  const battingAllRounderPool = eligibleCards.filter(
+  const battingAllRounders = eligibleCards.filter(
     (b) => playerMap.get(b.playerId)?.role === 'BATTING_ALL_ROUNDER'
   );
 
-  const nonBattingArPool =
-    primaryPool.length > 0 || standardAllRounderPool.length > 0
-      ? [...primaryPool, ...standardAllRounderPool]
-      : eligibleCards;
+  const nonBattersPool = [...primaryPool, ...standardAllRounders];
 
-  // Batting all-rounders only bowl rarely (~15% chance) when non-batting-AR options exist
-  const useBattingAllRounder =
-    battingAllRounderPool.length > 0 &&
-    (nonBattingArPool.length === 0 || Math.random() < 0.15);
+  let pool = eligibleCards;
+  if (nonBattersPool.length > 0) {
+    if (battingAllRounders.length > 0 && Math.random() < 0.13) {
+      pool = [...nonBattersPool, ...battingAllRounders];
+    } else {
+      pool = nonBattersPool;
+    }
+  } else if (battingAllRounders.length > 0) {
+    pool = battingAllRounders;
+  }
 
-  const pool = useBattingAllRounder ? battingAllRounderPool : nonBattingArPool;
+  // Compute average overs bowled by eligible specialist bowlers to prevent starvation
+  const maxSpecialistOvers =
+    specialistBowlers.length > 0
+      ? Math.max(
+          ...specialistBowlers.map((b) => Math.floor(b.ballsBowled / 6))
+        )
+      : 0;
+  const avgSpecialistOvers =
+    specialistBowlers.length > 0
+      ? specialistBowlers.reduce(
+          (sum, b) => sum + Math.floor(b.ballsBowled / 6),
+          0
+        ) / specialistBowlers.length
+      : 0;
 
-  const continueProb = match.format === 'TEST' ? 0.72 : 0.65;
+  // Continue spell partner only when not starving a specialist bowler badly behind pace
+  const continueProb = match.format === 'TEST' ? 0.65 : 0.55;
   if (
     isEligible(otherEndBowlerId) &&
-    pool.some((b) => b.playerId === otherEndBowlerId) &&
-    Math.random() < continueProb
+    pool.some((b) => b.playerId === otherEndBowlerId)
   ) {
-    return otherEndBowlerId;
+    const partnerOvers = Math.floor(
+      (innings.bowlingCard[otherEndBowlerId]?.ballsBowled ?? 0) / 6
+    );
+    const starvedSpecialistExists = specialistBowlers.some(
+      (sb) =>
+        sb.playerId !== otherEndBowlerId &&
+        maxSpecialistOvers - Math.floor(sb.ballsBowled / 6) >= 2
+    );
+    if (
+      !starvedSpecialistExists &&
+      partnerOvers < maxOvers &&
+      Math.random() < continueProb
+    ) {
+      return otherEndBowlerId;
+    }
   }
 
   const weighted = pool.map((b) => {
-    const role = playerMap.get(b.playerId)?.role;
+    const role = playerMap.get(b.playerId)?.role ?? 'BOWLER';
     const oversBowled = Math.floor(b.ballsBowled / 6);
 
     let weight =
       role === 'BOWLER'
-        ? 3.4
+        ? 4.2
         : role === 'BOWLING_ALL_ROUNDER'
-        ? 3.0
+        ? 3.1
         : role === 'ALL_ROUNDER'
-        ? 1.7
+        ? 1.35
         : role === 'BATTING_ALL_ROUNDER'
-        ? 0.45
+        ? 0.2
         : 0.35;
 
-    if (b.wickets > 0) weight += b.wickets * 0.6;
-    if (oversBowled === 0) weight += 0.9;
-    if (oversBowled >= maxOvers - 1) weight *= 0.85;
+    // Anti-starvation catch-up boost for specialist bowlers & bowling all-rounders
+    if (role === 'BOWLER') {
+      if (oversBowled < avgSpecialistOvers) {
+        weight *= 1.85;
+      }
+      if (maxSpecialistOvers - oversBowled >= 2) {
+        weight *= 2.2;
+      }
+      if (match.format !== 'TEST' && oversBowled === 0) {
+        weight *= 1.45;
+      }
+    } else if (role === 'BOWLING_ALL_ROUNDER') {
+      if (oversBowled < avgSpecialistOvers) {
+        weight *= 1.35;
+      }
+    } else if (role === 'ALL_ROUNDER') {
+      // Pure all-rounders bowl less than specialist/bowling all-rounders, but more than batting ARs
+      if (oversBowled >= 2 && match.format === 'T20') weight *= 0.45;
+      if (oversBowled >= 4 && match.format === 'ODI') weight *= 0.45;
+    }
 
-    weight *= 0.5 + Math.random() * 1.25;
+    if (b.wickets > 0) weight += b.wickets * 0.45;
+    if (oversBowled >= maxOvers - 1) weight *= 0.75;
+
+    weight *= 0.65 + Math.random() * 0.9;
 
     return { playerId: b.playerId, weight };
   });
@@ -892,11 +931,10 @@ export async function deleteMatch(matchId: string): Promise<void> {
 }
 
 function getDefaultOpeningPair(xi: Player[]): [string, string] {
-  const primaryBowlers = xi.filter(
-    (p) => p.role === 'BOWLER' || p.role === 'BOWLING_ALL_ROUNDER'
-  );
+  const pureBowlers = xi.filter((p) => p.role === 'BOWLER');
+  const bowlingAllRounders = xi.filter((p) => p.role === 'BOWLING_ALL_ROUNDER');
   const allRounders = xi.filter((p) => p.role === 'ALL_ROUNDER');
-  const pool = [...primaryBowlers, ...allRounders];
+  const pool = [...pureBowlers, ...bowlingAllRounders, ...allRounders];
   const b1 = pool[0]?.id ?? xi[xi.length - 1].id;
   const b2 = pool[1]?.id ?? xi[xi.length - 2].id;
   return [b1, b2];
@@ -1004,48 +1042,50 @@ export async function startQuickMatch(
             teamBObj?.wicketkeeperId,
         });
 
+  const rawCapA =
+    options?.captainAId ?? formatLeaderA?.captainId ?? teamAObj?.captainId;
+  const resolvedCaptainAId =
+    (rawCapA && teamAPlayers.some((p) => p.id === rawCapA)
+      ? rawCapA
+      : teamAPlayers.find((p) => p.isCaptain)?.id) ?? teamAPlayers[0].id;
+
+  const rawCapB =
+    options?.captainBId ?? formatLeaderB?.captainId ?? teamBObj?.captainId;
+  const resolvedCaptainBId =
+    (rawCapB && teamBPlayers.some((p) => p.id === rawCapB)
+      ? rawCapB
+      : teamBPlayers.find((p) => p.isCaptain)?.id) ?? teamBPlayers[0].id;
+
   const openingBowlersA =
     options?.openingBowlersA ?? getDefaultOpeningPair(teamAPlayers);
   const openingBowlersB =
     options?.openingBowlersB ?? getDefaultOpeningPair(teamBPlayers);
 
-  const wicketkeeperAId =
+  const rawWkA =
     options?.wicketkeeperAId ??
-    (formatLeaderA?.wicketkeeperId &&
-    teamAPlayers.some((p) => p.id === formatLeaderA.wicketkeeperId)
-      ? formatLeaderA.wicketkeeperId
+    formatLeaderA?.wicketkeeperId ??
+    teamAObj?.wicketkeeperId;
+  const wicketkeeperAId =
+    (rawWkA && teamAPlayers.some((p) => p.id === rawWkA)
+      ? rawWkA
       : teamAPlayers.find((p) => p.isWicketkeeper || p.role === 'WICKETKEEPER')
-          ?.id) ??
-    teamAPlayers[2].id;
+          ?.id) ?? teamAPlayers[2].id;
 
-  const wicketkeeperBId =
+  const rawWkB =
     options?.wicketkeeperBId ??
-    (formatLeaderB?.wicketkeeperId &&
-    teamBPlayers.some((p) => p.id === formatLeaderB.wicketkeeperId)
-      ? formatLeaderB.wicketkeeperId
+    formatLeaderB?.wicketkeeperId ??
+    teamBObj?.wicketkeeperId;
+  const wicketkeeperBId =
+    (rawWkB && teamBPlayers.some((p) => p.id === rawWkB)
+      ? rawWkB
       : teamBPlayers.find((p) => p.isWicketkeeper || p.role === 'WICKETKEEPER')
-          ?.id) ??
-    teamBPlayers[2].id;
-
-  const captainAId =
-    options?.captainAId ??
-    (formatLeaderA?.captainId &&
-    teamAPlayers.some((p) => p.id === formatLeaderA.captainId)
-      ? formatLeaderA.captainId
-      : teamAPlayers.find((p) => p.isCaptain)?.id) ??
-    teamAPlayers[0].id;
-
-  const captainBId =
-    options?.captainBId ??
-    (formatLeaderB?.captainId &&
-    teamBPlayers.some((p) => p.id === formatLeaderB.captainId)
-      ? formatLeaderB.captainId
-      : teamBPlayers.find((p) => p.isCaptain)?.id) ??
-    teamBPlayers[0].id;
+          ?.id) ?? teamBPlayers[2].id;
 
   const isTest = format === 'TEST';
   const day1Roll = isTest
-    ? rollDynamicTestDailyOvers({ venue: teamAObj?.name })
+    ? rollDynamicTestDailyOvers({
+        venueName: `${teamAObj?.name ?? 'Host'} vs ${teamBObj?.name ?? 'Visitor'}`,
+      })
     : null;
   const totalOvers = format === 'T20' ? 20 : format === 'ODI' ? 50 : 450;
 
@@ -1067,8 +1107,8 @@ export async function startQuickMatch(
     format,
     teamAId,
     teamBId,
-    captainAId,
-    captainBId,
+    captainAId: resolvedCaptainAId,
+    captainBId: resolvedCaptainBId,
     playingXIA: teamAPlayers.map((p) => p.id),
     playingXIB: teamBPlayers.map((p) => p.id),
     openingBowlersA,
@@ -1265,11 +1305,15 @@ export async function playNextBall(matchId: string): Promise<void> {
   const strikerProfile = allPlayersForLookup.find(
     (p) => p.id === striker.playerId
   );
+  const bowlerProfile = allPlayersForLookup.find((p) => p.id === bowler.playerId);
 
   const outcome = rollBallOutcome(match.format, {
     batterRole: strikerProfile?.role,
-    batterRuns: striker.runs,
+    batterRunsInInnings: striker.runs,
+    batterBallsInInnings: striker.balls,
+    bowlerRole: bowlerProfile?.role,
     currentOver: state.currentOver,
+    totalOvers: match.totalOvers,
   });
 
   let isWicket = outcome.isWicket;
@@ -1281,7 +1325,6 @@ export async function playNextBall(matchId: string): Promise<void> {
   let effectiveExtrasType: ExtrasType = outcome.extrasType;
   let effectiveExtraRuns = outcome.extraRuns;
 
-  const bowlerProfile = allPlayersForLookup.find((p) => p.id === bowler.playerId);
   const style = bowlerProfile?.bowlingStyle ?? 'RM';
   const isOutrightFastBowler = style === 'RF' || style === 'LF';
   const isSpinBowler =
@@ -1443,10 +1486,7 @@ export async function playNextBall(matchId: string): Promise<void> {
   } else if (isWicket) {
     innings.wickets += 1;
     striker.isOut = true;
-    if (effectiveDismissal !== 'RUN_OUT') {
-      bowler.wickets += 1;
-      innings.wicketsTakenInBowling = (innings.wicketsTakenInBowling ?? 0) + 1;
-    }
+    if (effectiveDismissal !== 'RUN_OUT') bowler.wickets += 1;
 
     striker.dismissalText =
       effectiveDismissal === 'CAUGHT'
@@ -1715,8 +1755,7 @@ export async function playNextBall(matchId: string): Promise<void> {
     } else {
       const nextDay = finishedDay + 1;
       const nextDayRoll = rollDynamicTestDailyOvers({
-        venue: activeBatTeam?.name,
-        isBadLight: false,
+        venueName: `${activeBatTeam?.name ?? 'Host'}`,
       });
 
       state.currentDay = nextDay;

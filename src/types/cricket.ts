@@ -151,7 +151,6 @@ export interface Innings {
   wickets: number;
   overs: number;
   ballsInCurrentOver: number;
-  wicketsTakenInBowling?: number;
   target?: number;
   extras: Extras;
   battingDrsRemaining: number;
@@ -271,10 +270,8 @@ export interface PointsTableEntry {
   pct?: number;
   runsScored: number;
   oversFaced: number;
-  wicketsLost?: number;
   runsConceded: number;
   oversBowled: number;
-  wicketsTaken?: number;
   netRunRate: number;
 }
 
@@ -296,7 +293,6 @@ export interface TournamentFixture {
   matchNumber: number;
   stage: TournamentStage;
   group?: string;
-  seriesId?: string;
   seriesLabel?: string;
   teamAId: string;
   teamBId: string;
@@ -305,18 +301,6 @@ export interface TournamentFixture {
   winnerTeamId?: string;
   loserTeamId?: string;
   result?: string;
-}
-
-export interface WtcSeriesRecord {
-  id: string;
-  name: string;
-  teamAId: string;
-  teamBId: string;
-  numTests: number;
-  linkedBilateralTournamentId?: string;
-  autoManOfTheSeriesId?: string;
-  manOfTheSeriesId?: string;
-  manOfTheSeriesSummary?: string;
 }
 
 export interface Tournament {
@@ -332,14 +316,15 @@ export interface Tournament {
     | 'CUSTOM';
   matchFormat: MatchFormat;
   teamIds: string[];
+  linkedSeriesIds?: string[];
   fixtures: TournamentFixture[];
-  wtcSeriesList?: WtcSeriesRecord[];
   pointsTable: PointsTableEntry[];
   championTeamId?: string;
   seriesResultText?: string;
   autoManOfTheSeriesId?: string;
   manOfTheSeriesId?: string;
   manOfTheSeriesSummary?: string;
+  wtcSeriesMosOverrides?: Record<string, { playerId: string; summary: string }>;
   status: 'ACTIVE' | 'COMPLETED';
   createdAt: number;
 }

@@ -129,7 +129,6 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     alreadyInCurrent?: boolean;
   } | null>(null);
 
-  // Edit Player Modal State
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
   const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState<PlayerRole>('BATTER');
@@ -421,7 +420,8 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
       if (inOtherFmt) {
         setDuplicateNamePrompt({
           existingInOtherFormat: inOtherFmt,
-          otherFormatsText: (inOtherFmt.formats ?? []).join(', ') || 'other formats',
+          otherFormatsText:
+            (inOtherFmt.formats ?? []).join(', ') || 'other formats',
         });
         return;
       }
@@ -631,7 +631,6 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
 
     return (
       <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
-        {/* Edit Player Modal */}
         {editingPlayer && (
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
             <form
@@ -731,7 +730,6 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
           </div>
         )}
 
-        {/* Career Stats Modal */}
         {inspectedPlayer && modalStatsBlock && (
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
             <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
@@ -965,7 +963,6 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
           </div>
         )}
 
-        {/* Add / Cross-Format Import Player Modal */}
         {showAddModal && (
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
             <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">

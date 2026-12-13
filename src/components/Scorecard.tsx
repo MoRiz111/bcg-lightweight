@@ -12,6 +12,13 @@ interface ScorecardProps {
   currentBowlerId: string;
   activeInningsNumber: number;
   isMatchLive: boolean;
+  teamAId?: string;
+  teamBId?: string;
+  captainId?: string;
+  captainAId?: string;
+  captainBId?: string;
+  wicketkeeperAId?: string;
+  wicketkeeperBId?: string;
 }
 
 export function Scorecard({
@@ -24,6 +31,13 @@ export function Scorecard({
   currentBowlerId,
   activeInningsNumber,
   isMatchLive,
+  teamAId,
+  teamBId,
+  captainId,
+  captainAId,
+  captainBId,
+  wicketkeeperAId,
+  wicketkeeperBId,
 }: ScorecardProps) {
   const [selectedInningsIdx, setSelectedInningsIdx] = useState<number>(
     inningsList.length - 1
@@ -38,6 +52,27 @@ export function Scorecard({
   const bowlingTeam = teams[innings.bowlingTeamId];
   const isCurrentInnings =
     isMatchLive && innings.inningsNumber === activeInningsNumber;
+
+  const resolveCaptainIdForTeam = (tId: string): string | undefined => {
+    if (teamAId && tId === teamAId && captainAId) return captainAId;
+    if (teamBId && tId === teamBId && captainBId) return captainBId;
+    if (tId === innings.battingTeamId && captainId) return captainId;
+    return teams[tId]?.captainId;
+  };
+
+  const resolveActiveKeeperIdForTeam = (tId: string): string | undefined => {
+    if (tId === innings.bowlingTeamId && innings.activeWicketkeeperId) {
+      return innings.activeWicketkeeperId;
+    }
+    if (teamAId && tId === teamAId && wicketkeeperAId) return wicketkeeperAId;
+    if (teamBId && tId === teamBId && wicketkeeperBId) return wicketkeeperBId;
+    return undefined;
+  };
+
+  const battingCaptainId = resolveCaptainIdForTeam(innings.battingTeamId);
+  const bowlingCaptainId = resolveCaptainIdForTeam(innings.bowlingTeamId);
+  const battingKeeperId = resolveActiveKeeperIdForTeam(innings.battingTeamId);
+  const bowlingKeeperId = resolveActiveKeeperIdForTeam(innings.bowlingTeamId);
 
   const orderedBatters = innings.battingOrder
     .map((id) => innings.battingCard[id])
@@ -56,7 +91,6 @@ export function Scorecard({
     .map((id) => innings.bowlingCard[id])
     .filter((b) => b && b.ballsBowled > 0);
 
-  // Compute running team score at each fall of wicket: "112/4 (Batter Name, 14.2 ov)"
   let runningRuns = 0;
   let runningWickets = 0;
   const wicketsInInnings: string[] = [];
@@ -134,7 +168,6 @@ export function Scorecard({
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {orderedBatters.map((batter, idx) => {
-                const profile = players[batter.playerId];
                 const isStriker =
                   isCurrentInnings && batter.playerId === strikerId;
                 const isNonStriker =
@@ -145,6 +178,13 @@ export function Scorecard({
                   !isStriker &&
                   !isNonStriker &&
                   idx > innings.wickets + 1;
+
+                const isBatterCaptain =
+                  Boolean(battingCaptainId) &&
+                  batter.playerId === battingCaptainId;
+                const isBatterKeeper =
+                  Boolean(battingKeeperId) &&
+                  batter.playerId === battingKeeperId;
 
                 const sr =
                   batter.balls > 0
@@ -170,17 +210,12 @@ export function Scorecard({
                       >
                         {batter.name}
                       </span>
-                      {profile?.isCaptain && (
+                      {isBatterCaptain && (
                         <span className="ml-1.5 text-[11px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">
                           C
                         </span>
                       )}
-                      {profile?.isViceCaptain && (
-                        <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 font-bold">
-                          VC
-                        </span>
-                      )}
-                      {profile?.isWicketkeeper && (
+                      {isBatterKeeper && (
                         <span className="ml-1 text-xs" title="Wicketkeeper">
                           🧤
                         </span>
@@ -285,6 +320,12 @@ export function Scorecard({
                   const profile = players[bowler.playerId];
                   const isCurrentBowler =
                     isCurrentInnings && bowler.playerId === currentBowlerId;
+                  const isBowlerCaptain =
+                    Boolean(bowlingCaptainId) &&
+                    bowler.playerId === bowlingCaptainId;
+                  const isBowlerKeeper =
+                    Boolean(bowlingKeeperId) &&
+                    bowler.playerId === bowlingKeeperId;
                   const trueOvers = bowler.ballsBowled / 6;
                   const econ =
                     trueOvers > 0
@@ -304,6 +345,16 @@ export function Scorecard({
                         >
                           {bowler.name}
                         </span>
+                        {isBowlerCaptain && (
+                          <span className="ml-1.5 text-[11px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">
+                            C
+                          </span>
+                        )}
+                        {isBowlerKeeper && (
+                          <span className="ml-1 text-xs" title="Wicketkeeper">
+                            🧤
+                          </span>
+                        )}
                         {profile?.bowlingStyle && (
                           <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
                             {profile.bowlingStyle}
