@@ -50,17 +50,34 @@ const SAMPLE_JSON_TEMPLATE = `{
   "players": [
     { "name": "Scott Edwards", "role": "WICKETKEEPER", "isCaptain": true, "isWicketkeeper": true, "bowlingStyle": "RM" },
     { "name": "Max O'Dowd", "role": "BATTER", "bowlingStyle": "OB" },
-    { "name": "Vikramjit Singh", "role": "ALL_ROUNDER", "bowlingStyle": "RM" },
+    { "name": "Vikramjit Singh", "role": "BATTING_ALL_ROUNDER", "bowlingStyle": "RM" },
     { "name": "Bas de Leede", "role": "ALL_ROUNDER", "bowlingStyle": "RFM" },
     { "name": "Sybrand Engelbrecht", "role": "BATTER", "bowlingStyle": "OB" },
     { "name": "Teja Nidamanuru", "role": "BATTER", "bowlingStyle": "OB" },
-    { "name": "Logan van Beek", "role": "ALL_ROUNDER", "bowlingStyle": "RFM" },
+    { "name": "Logan van Beek", "role": "BOWLING_ALL_ROUNDER", "bowlingStyle": "RFM" },
     { "name": "Tim Pringle", "role": "BOWLER", "bowlingStyle": "SLA" },
     { "name": "Roelof van der Merwe", "role": "ALL_ROUNDER", "bowlingStyle": "SLA" },
     { "name": "Paul van Meekeren", "role": "BOWLER", "bowlingStyle": "RFM" },
     { "name": "Vivian Kingma", "role": "BOWLER", "bowlingStyle": "RFM" }
   ]
 }`;
+
+function shortRoleLabel(role: Player['role']): string {
+  switch (role) {
+    case 'BATTING_ALL_ROUNDER':
+      return 'BAT-AR';
+    case 'BOWLING_ALL_ROUNDER':
+      return 'BOWL-AR';
+    case 'ALL_ROUNDER':
+      return 'AR';
+    case 'WICKETKEEPER':
+      return 'WK';
+    case 'BOWLER':
+      return 'BOWL';
+    default:
+      return 'BAT';
+  }
+}
 
 export function MatchSetup({
   teams,
@@ -91,6 +108,9 @@ export function MatchSetup({
 
   const [xiA, setXiA] = useState<string[]>([]);
   const [xiB, setXiB] = useState<string[]>([]);
+
+  const [captainA, setCaptainA] = useState<string>('');
+  const [captainB, setCaptainB] = useState<string>('');
 
   const [openBowlersA, setOpenBowlersA] = useState<[string, string]>(['', '']);
   const [openBowlersB, setOpenBowlersB] = useState<[string, string]>(['', '']);
@@ -213,7 +233,6 @@ export function MatchSetup({
     isTeamBIpl || isTeamBBbl
   );
 
-  // When switching format to TEST, ensure neither selected team is a franchise or non-Test Associate nation
   useEffect(() => {
     if (isFixtureMode || format !== 'TEST') return;
     const validTestTeams = teams.filter(
@@ -239,12 +258,13 @@ export function MatchSetup({
     }
   }, [format, isFixtureMode, teams.length]);
 
-  // Carry over previous match's Playing XI, batting order, opening bowlers & keeper in same Tournament/Series
   const findCarriedOverLineup = (
     targetTeamId: string,
-    squad: Player[]
+    squad: Player[],
+    defaultCapId?: string
   ): {
     xiIds: string[];
+    cap: string;
     b1: string;
     b2: string;
     wk: string;
@@ -276,9 +296,15 @@ export function MatchSetup({
     const prevKeeper = wasTeamA
       ? lastMatch.wicketkeeperAId
       : lastMatch.wicketkeeperBId;
+    const prevCap = wasTeamA ? lastMatch.captainAId : lastMatch.captainBId;
 
     return {
       xiIds: [...validPrevXI],
+      cap:
+        (prevCap && validPrevXI.includes(prevCap) ? prevCap : undefined) ??
+        (defaultCapId && validPrevXI.includes(defaultCapId)
+          ? defaultCapId
+          : validPrevXI[0]),
       b1: validPrevXI.includes(prevBowlers[0])
         ? prevBowlers[0]
         : validPrevXI[10],
@@ -295,7 +321,7 @@ export function MatchSetup({
     maxOverseas: number | undefined,
     leadership: { capId?: string; vcId?: string; wkId?: string }
   ) => {
-    const carried = findCarriedOverLineup(targetTeamId, squad);
+    const carried = findCarriedOverLineup(targetTeamId, squad, leadership.capId);
     if (carried) return carried;
 
     const defaultXI = buildBalancedPlayingXI(squad, {
@@ -305,7 +331,10 @@ export function MatchSetup({
       wicketkeeperId: leadership.wkId,
     });
     const bowlers = defaultXI.filter(
-      (p) => p.role === 'BOWLER' || p.role === 'ALL_ROUNDER'
+      (p) =>
+        p.role === 'BOWLER' ||
+        p.role === 'BOWLING_ALL_ROUNDER' ||
+        p.role === 'ALL_ROUNDER'
     );
     const b1 = bowlers[0]?.id ?? defaultXI[defaultXI.length - 1]?.id ?? '';
     const b2 = bowlers[1]?.id ?? defaultXI[defaultXI.length - 2]?.id ?? '';
@@ -313,22 +342,27 @@ export function MatchSetup({
       (leadership.wkId && defaultXI.some((p) => p.id === leadership.wkId)
         ? leadership.wkId
         : defaultXI.find((p) => p.isWicketkeeper || p.role === 'WICKETKEEPER')
-            ?.id) ??
-      defaultXI[2]?.id ??
+            ?.id) ?? '';
+    const cap =
+      (leadership.capId && defaultXI.some((p) => p.id === leadership.capId)
+        ? leadership.capId
+        : defaultXI.find((p) => p.isCaptain)?.id) ??
+      defaultXI[0]?.id ??
       '';
-    return { xiIds: defaultXI.map((p) => p.id), b1, b2, wk };
+    return { xiIds: defaultXI.map((p) => p.id), cap, b1, b2, wk };
   };
 
   useEffect(() => {
     if (skipNextResetRef.current) return;
     if (squadA.length === 0) return;
-    const { xiIds, b1, b2, wk } = initDefaultsForSquad(
+    const { xiIds, cap, b1, b2, wk } = initDefaultsForSquad(
       teamAId,
       squadA,
       maxOverseasA,
       leaderA
     );
     setXiA(xiIds);
+    setCaptainA(cap);
     setOpenBowlersA([b1, b2]);
     setKeeperA(wk);
     setSelectedActionPlayerA(null);
@@ -341,13 +375,14 @@ export function MatchSetup({
       return;
     }
     if (squadB.length === 0) return;
-    const { xiIds, b1, b2, wk } = initDefaultsForSquad(
+    const { xiIds, cap, b1, b2, wk } = initDefaultsForSquad(
       teamBId,
       squadB,
       maxOverseasB,
       leaderB
     );
     setXiB(xiIds);
+    setCaptainB(cap);
     setOpenBowlersB([b1, b2]);
     setKeeperB(wk);
     setSelectedActionPlayerB(null);
@@ -360,6 +395,8 @@ export function MatchSetup({
     const prevTeamB = teamBId;
     const prevXiA = [...xiA];
     const prevXiB = [...xiB];
+    const prevCapA = captainA;
+    const prevCapB = captainB;
     const prevBowlersA: [string, string] = [...openBowlersA];
     const prevBowlersB: [string, string] = [...openBowlersB];
     const prevKeeperA = keeperA;
@@ -369,6 +406,8 @@ export function MatchSetup({
     setTeamBId(prevTeamA);
     setXiA(prevXiB);
     setXiB(prevXiA);
+    setCaptainA(prevCapB);
+    setCaptainB(prevCapA);
     setOpenBowlersA(prevBowlersB);
     setOpenBowlersB(prevBowlersA);
     setKeeperA(prevKeeperB);
@@ -414,6 +453,13 @@ export function MatchSetup({
 
   const countOverseasInXI = (squad: Player[], xiIds: string[]) =>
     xiIds.filter((id) => squad.find((p) => p.id === id)?.isOverseas).length;
+
+  const hasKeeperInXI = (squad: Player[], xiIds: string[], activeWkId: string) =>
+    xiIds.some((id) => {
+      if (id === activeWkId) return true;
+      const pl = squad.find((x) => x.id === id);
+      return Boolean(pl && (pl.role === 'WICKETKEEPER' || pl.isWicketkeeper));
+    });
 
   const togglePlayerInXI = (
     playerId: string,
@@ -530,6 +576,9 @@ export function MatchSetup({
   const validOverseasB =
     maxOverseasB === undefined || overseasCountB <= maxOverseasB;
 
+  const hasKeeperA = hasKeeperInXI(squadA, xiA, keeperA);
+  const hasKeeperB = hasKeeperInXI(squadB, xiB, keeperB);
+
   const buildOverridesPayload = (): FixtureLineupOverrides => {
     const validB1A = xiA.includes(openBowlersA[0]) ? openBowlersA[0] : xiA[10];
     const validB2A = xiA.includes(openBowlersA[1]) ? openBowlersA[1] : xiA[9];
@@ -539,6 +588,8 @@ export function MatchSetup({
     return {
       batFirstTeamId: teamAId,
       bowlFirstTeamId: teamBId,
+      captainAId: xiA.includes(captainA) ? captainA : xiA[0],
+      captainBId: xiB.includes(captainB) ? captainB : xiB[0],
       playingXIA: [...xiA],
       playingXIB: [...xiB],
       openingBowlersA: [validB1A, validB2A],
@@ -554,6 +605,8 @@ export function MatchSetup({
     const matchId = await startQuickMatch(teamAId, teamBId, format, {
       playingXIA: overrides.playingXIA,
       playingXIB: overrides.playingXIB,
+      captainAId: overrides.captainAId,
+      captainBId: overrides.captainBId,
       openingBowlersA: overrides.openingBowlersA,
       openingBowlersB: overrides.openingBowlersB,
       wicketkeeperAId: overrides.wicketkeeperAId,
@@ -660,6 +713,8 @@ export function MatchSetup({
     selectedXI: string[],
     setSelectedXI: (ids: string[]) => void,
     leadership: { capId?: string; vcId?: string; wkId?: string },
+    selectedCaptainId: string,
+    setSelectedCaptainId: (id: string) => void,
     maxOverseas: number | undefined,
     overseasCount: number,
     openBowlers: [string, string],
@@ -808,11 +863,7 @@ export function MatchSetup({
             </div>
           ) : (
             <>
-              <span>
-                {isFixtureMode && hasAnyPreviousMatches
-                  ? 'Click player for Swap, Bowler, Keeper & Past Form'
-                  : 'Click player to Swap, Set Bowler, or Keeper'}
-              </span>
+              <span>Click player to Swap, Set C, WK, or Bowlers</span>
               <span>C • VC • 🧤 • ⚾1/2</span>
             </>
           )}
@@ -826,7 +877,9 @@ export function MatchSetup({
             const isB1 = openBowlers[0] === id;
             const isB2 = openBowlers[1] === id;
             const isKeeper = activeKeeperId === id;
-            const isFormatCaptain = leadership.capId === id;
+            const isSelectedCap =
+              selectedCaptainId === id ||
+              (!selectedCaptainId && leadership.capId === id);
             const isFormatVC = leadership.vcId === id;
             const isActionOpen = actionPlayerId === id;
             const isSwapSource = swapSourceId === id;
@@ -868,20 +921,14 @@ export function MatchSetup({
                       )}
 
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
-                        {p.role === 'ALL_ROUNDER'
-                          ? 'AR'
-                          : p.role === 'WICKETKEEPER'
-                          ? 'WK'
-                          : p.role === 'BOWLER'
-                          ? 'BOWL'
-                          : 'BAT'}
+                        {shortRoleLabel(p.role)}
                         {p.bowlingStyle ? ` • ${p.bowlingStyle}` : ''}
                       </span>
 
-                      {isFormatCaptain && (
+                      {isSelectedCap && (
                         <span
                           className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[10px] font-bold"
-                          title={`${format} Captain`}
+                          title="Match Captain"
                         >
                           C
                         </span>
@@ -889,7 +936,7 @@ export function MatchSetup({
                       {isFormatVC && (
                         <span
                           className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 border border-amber-500/30 text-[10px] font-bold"
-                          title={`${format} Vice-Captain`}
+                          title="Vice-Captain"
                         >
                           VC
                         </span>
@@ -950,6 +997,28 @@ export function MatchSetup({
                       <button
                         type="button"
                         onClick={() => {
+                          setSelectedCaptainId(id);
+                          setActionPlayerId(null);
+                        }}
+                        className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-semibold cursor-pointer"
+                      >
+                        © Set Captain
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveKeeperId(id);
+                          setActionPlayerId(null);
+                        }}
+                        className="px-2.5 py-1 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 text-[11px] font-semibold cursor-pointer"
+                      >
+                        🧤 Set Wicketkeeper
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
                           const nextB2 =
                             openBowlers[1] === id
                               ? openBowlers[0]
@@ -959,7 +1028,7 @@ export function MatchSetup({
                         }}
                         className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-[11px] font-semibold cursor-pointer"
                       >
-                        ⚾1 Set 1st Bowler
+                        ⚾1 Set Bowler 1
                       </button>
 
                       <button
@@ -974,21 +1043,8 @@ export function MatchSetup({
                         }}
                         className="px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] font-semibold cursor-pointer"
                       >
-                        ⚾2 Set 2nd Bowler
+                        ⚾2 Set Bowler 2
                       </button>
-
-                      {p.role === 'WICKETKEEPER' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveKeeperId(id);
-                            setActionPlayerId(null);
-                          }}
-                          className="px-2.5 py-1 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 text-[11px] font-semibold cursor-pointer"
-                        >
-                          🧤 Assign Wicketkeeper
-                        </button>
-                      )}
                     </div>
 
                     {isFixtureMode && (
@@ -1083,7 +1139,7 @@ export function MatchSetup({
                             </span>
                           )}{' '}
                           <span className="text-slate-500">
-                            ({p.role === 'ALL_ROUNDER' ? 'AR' : p.role.slice(0, 3)}
+                            ({shortRoleLabel(p.role)}
                             {p.bowlingStyle ? `/${p.bowlingStyle}` : ''})
                           </span>
                         </button>
@@ -1131,7 +1187,9 @@ export function MatchSetup({
     xiB.length === 11 &&
     teamAId !== teamBId &&
     validOverseasA &&
-    validOverseasB;
+    validOverseasB &&
+    hasKeeperA &&
+    hasKeeperB;
 
   return (
     <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
@@ -1141,7 +1199,7 @@ export function MatchSetup({
             {fixtureContext ? fixtureContext.title : 'Pre-Match Setup'}
           </h1>
           <p className="text-xs text-slate-400">
-            Select Playing XI (max 4 OS for IPL, max 3 OS for BBL), swap batting order, flip coin &amp; set opening bowlers
+            Select Playing XI (at least 1 WK each; max 4 OS for IPL, max 3 OS for BBL), assign C / WK / Bowlers &amp; flip coin
           </p>
         </div>
 
@@ -1197,7 +1255,7 @@ export function MatchSetup({
               Import Custom Squad (JSON)
             </span>
             <span className="text-[11px] text-slate-400">
-              Optional: &quot;category&quot;: &quot;IPL&quot; | &quot;BBL&quot;, &quot;isOverseas&quot;: true
+              Roles: BATTER, BATTING_ALL_ROUNDER, ALL_ROUNDER, BOWLING_ALL_ROUNDER, WICKETKEEPER, BOWLER
             </span>
           </div>
           <textarea
@@ -1325,6 +1383,8 @@ export function MatchSetup({
           xiA,
           setXiA,
           leaderA,
+          captainA,
+          setCaptainA,
           maxOverseasA,
           overseasCountA,
           openBowlersA,
@@ -1345,6 +1405,8 @@ export function MatchSetup({
           xiB,
           setXiB,
           leaderB,
+          captainB,
+          setCaptainB,
           maxOverseasB,
           overseasCountB,
           openBowlersB,
@@ -1364,11 +1426,13 @@ export function MatchSetup({
             ? simActionLabel
             : teamAId === teamBId
             ? 'Please select two different teams.'
+            : !hasKeeperA || !hasKeeperB
+            ? 'Each Playing XI must include at least 1 Wicketkeeper (🧤).'
             : !validOverseasA || !validOverseasB
             ? 'Overseas Limit Exceeded (IPL Max 4 OS • BBL Max 3 OS).'
             : xiA.length !== 11 || xiB.length !== 11
             ? 'Both teams must have exactly 11 players selected.'
-            : 'Custom XIs, opening bowlers (⚾1/⚾2), and keepers locked.'}
+            : 'Custom XIs, captains (C), keepers (🧤), and opening bowlers (⚾1/⚾2) locked.'}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {format === 'TEST' && !isFixtureMode && (

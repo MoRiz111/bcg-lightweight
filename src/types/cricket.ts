@@ -1,6 +1,14 @@
 export type MatchFormat = 'T20' | 'ODI' | 'TEST';
 export type FranchiseLeague = 'IPL' | 'BBL';
 
+export type PlayerRole =
+  | 'BATTER'
+  | 'BATTING_ALL_ROUNDER'
+  | 'BOWLING_ALL_ROUNDER'
+  | 'ALL_ROUNDER'
+  | 'WICKETKEEPER'
+  | 'BOWLER';
+
 export type DismissalType =
   | 'BOWLED'
   | 'CAUGHT'
@@ -73,7 +81,7 @@ export interface Player {
   id: string;
   teamId: string;
   name: string;
-  role: 'BATTER' | 'BOWLER' | 'ALL_ROUNDER' | 'WICKETKEEPER';
+  role: PlayerRole;
   bowlingStyle?: BowlingStyle;
   isCaptain?: boolean;
   isViceCaptain?: boolean;
@@ -143,6 +151,7 @@ export interface Innings {
   wickets: number;
   overs: number;
   ballsInCurrentOver: number;
+  wicketsTakenInBowling?: number;
   target?: number;
   extras: Extras;
   battingDrsRemaining: number;
@@ -227,6 +236,8 @@ export interface Match {
   format: MatchFormat;
   teamAId: string;
   teamBId: string;
+  captainAId?: string;
+  captainBId?: string;
   playingXIA: string[];
   playingXIB: string[];
   openingBowlersA: [string, string];
@@ -260,8 +271,10 @@ export interface PointsTableEntry {
   pct?: number;
   runsScored: number;
   oversFaced: number;
+  wicketsLost?: number;
   runsConceded: number;
   oversBowled: number;
+  wicketsTaken?: number;
   netRunRate: number;
 }
 
@@ -283,6 +296,7 @@ export interface TournamentFixture {
   matchNumber: number;
   stage: TournamentStage;
   group?: string;
+  seriesId?: string;
   seriesLabel?: string;
   teamAId: string;
   teamBId: string;
@@ -291,6 +305,18 @@ export interface TournamentFixture {
   winnerTeamId?: string;
   loserTeamId?: string;
   result?: string;
+}
+
+export interface WtcSeriesRecord {
+  id: string;
+  name: string;
+  teamAId: string;
+  teamBId: string;
+  numTests: number;
+  linkedBilateralTournamentId?: string;
+  autoManOfTheSeriesId?: string;
+  manOfTheSeriesId?: string;
+  manOfTheSeriesSummary?: string;
 }
 
 export interface Tournament {
@@ -307,9 +333,13 @@ export interface Tournament {
   matchFormat: MatchFormat;
   teamIds: string[];
   fixtures: TournamentFixture[];
+  wtcSeriesList?: WtcSeriesRecord[];
   pointsTable: PointsTableEntry[];
   championTeamId?: string;
   seriesResultText?: string;
+  autoManOfTheSeriesId?: string;
+  manOfTheSeriesId?: string;
+  manOfTheSeriesSummary?: string;
   status: 'ACTIVE' | 'COMPLETED';
   createdAt: number;
 }

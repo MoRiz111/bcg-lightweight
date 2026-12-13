@@ -1,21 +1,43 @@
 To Do :
-- while simulating, there should be an option to stop it,
-  in the middle (for all simulation, like innings, full day, etc.)
-- no free hit in test matches
-- auto-select M.O.M. for all matches (maybe if I don't like it, I could 
-  change them, get the rules of how it is selected)
+- Bug Fix : captains selected during playing 11 selection, is not getting reflected
+  in match in scorecard, another captain is randomly getting selected.
+  sometimes the captain is not displayed at all
+- in current playing (in scorecard, select only 1 keeper)
 
 Rough : 
-- 5th item - I think you left out Italy and UAE, I don't how we need to add 2
-  team on top of the 8 you already suggested, (while for the last team you gave
-  me the option of Italy, PNG, Uganda), I will go with Itlay to replicate real life,
-  and compulsorily add UAE.
-  I think the reason is all present Bangladesh is not in tournament, so we will be
-  having 21 teams in our application.
 
 Commit 9 : 
 Phase 4 : 
-
+- implemeneted a fail safe for already ended matches
+- in squads when WK is changed, it shows as 'Leadership updated', fix it.
+  It should be only shown like that for C and VC update.
+- when creating a new series, if now series name is given, by default
+  use 'Team 1' tour of 'Team 2' (for international billeteral series)
+- add a feature to edit existing players in squad (like name, bowling style, role)
+- add rain based on places, bad lighting, or other rare factors in test,
+  and reduce the over accordingly
+- add batting all-rounder, bowling all-rounder in roles, and add what affects
+  their values
+- if a different captain is selected in squad, it is reflected while selecting
+  the playing XI, but not reflecting in scorecard
+- able to set captain during playing 11 selection, because if the existing
+  captain is not selected, I am unable to have a captain of my choice in 
+  playing 11, so similar to selecting bowler 1, bowler 2, have the same
+  feature for selecting keeper, and captain.
+- give man of the series for tournaments separatley in WTC billateral series
+- how is tie-breaker happening in WTC points table
+- display M.O.M. in short summary
+- fixtures match switching is not properly working in BBL
+- while adding a new player in squad add a guard rail based on player name,
+  if that name is already present in the current format's squad, notify that
+  the player is already present, if the player is not present in current squad
+  but present in another format squad, notify that they are already present in
+  <format>, and do you want to add the player into the <current format>
+- add a option to you know add an existing billateral test series to any of the 
+  active WTC tournament, and similarly billateral series actively created inside
+  the WTC tournament should also be displayed inside the billateral series tab,
+  the winner of the series should be displayed, along with Man of the Series 
+  similar to M.O.M. picking.
 
 
 Commit 8 : 
@@ -67,6 +89,11 @@ Phase 3 :
   add
   Also, for non-test nations, do not have test squad for them. And they should be shown
   as an option in WTC tournament.
+- while simulating, there should be an option to stop it,
+  in the middle (for all simulation, like innings, full day, etc.)
+- no free hit in test matches
+- auto-select M.O.M. for all matches (maybe if I don't like it, I could 
+  change them, get the rules of how it is selected)
 
 
 Commit 7 :

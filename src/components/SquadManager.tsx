@@ -1,15 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   createEmptyBattingStats,
   createEmptyBowlingStats,
   createEmptyPlayer,
   db,
+  exportDatabaseBackupJson,
+  importDatabaseBackupJson,
+  normalizePlayerName,
+  recordDeletedPlayerId,
 } from '../db/database';
 import type {
   BowlingStyle,
   FranchiseLeague,
   MatchFormat,
   Player,
+  PlayerRole,
   Team,
 } from '../types/cricket';
 import { TeamLogo } from './TeamLogo';
@@ -32,6 +37,19 @@ const BOWLING_STYLES: { value: BowlingStyle; label: string }[] = [
   { value: 'SLA', label: 'Slow Left-Arm Orthodox (SLA)' },
   { value: 'LWS', label: 'Left-Arm Wrist Spin (LWS)' },
 ];
+
+const PLAYER_ROLES: { value: PlayerRole; label: string; short: string }[] = [
+  { value: 'BATTER', label: 'Batter', short: 'BAT' },
+  { value: 'BATTING_ALL_ROUNDER', label: 'Batting All-Rounder', short: 'BAT-AR' },
+  { value: 'ALL_ROUNDER', label: 'All-Rounder', short: 'AR' },
+  { value: 'BOWLING_ALL_ROUNDER', label: 'Bowling All-Rounder', short: 'BOWL-AR' },
+  { value: 'WICKETKEEPER', label: 'Wicketkeeper', short: 'WK' },
+  { value: 'BOWLER', label: 'Bowler', short: 'BOWL' },
+];
+
+function shortRoleBadge(role: PlayerRole): string {
+  return PLAYER_ROLES.find((r) => r.value === role)?.short ?? 'BAT';
+}
 
 type StatsModalTab =
   | 'T20I'
@@ -101,10 +119,22 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
   const [selectedImportIds, setSelectedImportIds] = useState<string[]>([]);
 
   const [newName, setNewName] = useState('');
-  const [newRole, setNewRole] = useState<Player['role']>('BATTER');
+  const [newRole, setNewRole] = useState<PlayerRole>('BATTER');
   const [newBowlingStyle, setNewBowlingStyle] = useState<BowlingStyle>('RM');
   const [newIsOverseas, setNewIsOverseas] = useState(false);
   const [newFormats, setNewFormats] = useState<MatchFormat[]>(['T20']);
+  const [duplicateNamePrompt, setDuplicateNamePrompt] = useState<{
+    existingInOtherFormat?: Player;
+    otherFormatsText?: string;
+    alreadyInCurrent?: boolean;
+  } | null>(null);
+
+  // Edit Player Modal State
+  const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRole, setEditRole] = useState<PlayerRole>('BATTER');
+  const [editBowlingStyle, setEditBowlingStyle] = useState<BowlingStyle>('RM');
+  const [editIsOverseas, setEditIsOverseas] = useState(false);
 
   const [statsModalPlayerId, setStatsModalPlayerId] = useState<string | null>(
     null
@@ -114,12 +144,49 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     useState(false);
 
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const restoreFileRef = useRef<HTMLInputElement | null>(null);
 
   const flashMessage = (msg: string) => {
     setFeedbackMsg(msg);
     setTimeout(() => {
       setFeedbackMsg((prev) => (prev === msg ? null : prev));
-    }, 3000);
+    }, 3500);
+  };
+
+  const handleExportBackup = async () => {
+    const jsonStr = await exportDatabaseBackupJson();
+    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bcg-cricket-backup-${dateStamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    flashMessage('Database backup JSON downloaded!');
+  };
+
+  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ok = window.confirm(
+      `Restore database from "${file.name}"? This replaces current data with the backup snapshot.`
+    );
+    if (!ok) return;
+    try {
+      const text = await file.text();
+      const summary = await importDatabaseBackupJson(text);
+      flashMessage(
+        `Restored ${summary.teamsCount} teams & ${summary.playersCount} players!`
+      );
+    } catch (err) {
+      flashMessage(
+        err instanceof Error ? err.message : 'Failed to restore backup.'
+      );
+    }
   };
 
   const filteredTeams = useMemo(() => {
@@ -277,7 +344,11 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
       }
     }
 
-    flashMessage('Leadership updated!');
+    flashMessage(
+      roleKey === 'wicketkeeperId'
+        ? 'Wicketkeeper updated'
+        : 'Leadership updated'
+    );
   };
 
   const handleOpenAddModal = () => {
@@ -287,6 +358,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     setNewBowlingStyle('RM');
     setNewIsOverseas(false);
     setNewFormats(isFranchiseTeam ? ['T20'] : [selectedFormat]);
+    setDuplicateNamePrompt(null);
     setAddModalTab(
       !isFranchiseTeam && crossFormatImportCandidates.length > 0
         ? 'IMPORT'
@@ -314,7 +386,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     if (toUpdate.length > 0) {
       await db.players.bulkPut(toUpdate);
       flashMessage(
-        `Added ${toUpdate.length} player(s) to ${activeTeam.shortName} ${selectedFormat} squad!`
+        `Added ${toUpdate.length} player(s) to ${activeTeam.shortName} ${selectedFormat} squad`
       );
     }
     setShowAddModal(false);
@@ -323,6 +395,37 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
   const handleCreateNewPlayer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTeam || !newName.trim()) return;
+
+    const normTarget = normalizePlayerName(newName);
+    const matchingSameTeam = teamAllPlayers.filter(
+      (p) => normalizePlayerName(p.name) === normTarget
+    );
+
+    if (isFranchiseTeam) {
+      if (matchingSameTeam.length > 0) {
+        setDuplicateNamePrompt({ alreadyInCurrent: true });
+        return;
+      }
+    } else {
+      const inCurrentFmt = matchingSameTeam.find(
+        (p) => !p.formats || p.formats.includes(selectedFormat)
+      );
+      if (inCurrentFmt) {
+        setDuplicateNamePrompt({ alreadyInCurrent: true });
+        return;
+      }
+
+      const inOtherFmt = matchingSameTeam.find(
+        (p) => p.formats && !p.formats.includes(selectedFormat)
+      );
+      if (inOtherFmt) {
+        setDuplicateNamePrompt({
+          existingInOtherFormat: inOtherFmt,
+          otherFormatsText: (inOtherFmt.formats ?? []).join(', ') || 'other formats',
+        });
+        return;
+      }
+    }
 
     const formatsToAssign: MatchFormat[] = isFranchiseTeam
       ? ['T20']
@@ -345,8 +448,45 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     );
 
     await db.players.add(created);
-    flashMessage(`Created ${created.name} and added to squad!`);
+    flashMessage(`Created ${created.name} and added to squad`);
     setShowAddModal(false);
+  };
+
+  const handleConfirmAddExistingToCurrentFormat = async () => {
+    const target = duplicateNamePrompt?.existingInOtherFormat;
+    if (!target) return;
+    const nextFormats = Array.from(
+      new Set([...(target.formats ?? []), selectedFormat])
+    );
+    await db.players.update(target.id, { formats: nextFormats });
+    setDuplicateNamePrompt(null);
+    setShowAddModal(false);
+    flashMessage(`Added ${target.name} to ${selectedFormat} squad`);
+  };
+
+  const handleOpenEditPlayer = (p: Player) => {
+    setEditingPlayer(p);
+    setEditName(p.name);
+    setEditRole(p.role);
+    setEditBowlingStyle(p.bowlingStyle ?? 'RM');
+    setEditIsOverseas(Boolean(p.isOverseas));
+  };
+
+  const handleSaveEditedPlayer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPlayer || !editName.trim()) return;
+
+    await db.players.update(editingPlayer.id, {
+      name: editName.trim(),
+      role: editRole,
+      bowlingStyle: editBowlingStyle,
+      isOverseas: editIsOverseas,
+      isWicketkeeper:
+        editRole === 'WICKETKEEPER' || Boolean(editingPlayer.isWicketkeeper),
+    });
+
+    setEditingPlayer(null);
+    flashMessage(`Updated ${editName.trim()}`);
   };
 
   const handleRemoveFromSquad = async (player: Player) => {
@@ -359,8 +499,9 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     }
 
     if (isFranchiseTeam) {
+      recordDeletedPlayerId(player.id);
       await db.players.delete(player.id);
-      flashMessage(`Removed ${player.name} from ${activeTeam.shortName}.`);
+      flashMessage(`Removed ${player.name} from ${activeTeam.shortName}`);
       return;
     }
 
@@ -368,12 +509,13 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     const remainingFormats = currentFormats.filter((f) => f !== selectedFormat);
 
     if (remainingFormats.length === 0) {
+      recordDeletedPlayerId(player.id);
       await db.players.delete(player.id);
-      flashMessage(`Deleted ${player.name} (no remaining format squads).`);
+      flashMessage(`Deleted ${player.name} (no remaining format squads)`);
     } else {
       await db.players.update(player.id, { formats: remainingFormats });
       flashMessage(
-        `Removed ${player.name} from ${activeTeam.shortName} ${selectedFormat} squad.`
+        `Removed ${player.name} from ${activeTeam.shortName} ${selectedFormat} squad`
       );
     }
   };
@@ -489,6 +631,107 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
 
     return (
       <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
+        {/* Edit Player Modal */}
+        {editingPlayer && (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <form
+              onSubmit={handleSaveEditedPlayer}
+              className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-white">
+                  Edit Player — {editingPlayer.name}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingPlayer(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div>
+                <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                  Player Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                    Role
+                  </label>
+                  <select
+                    value={editRole}
+                    onChange={(e) => setEditRole(e.target.value as PlayerRole)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                  >
+                    {PLAYER_ROLES.map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                    Bowling Style
+                  </label>
+                  <select
+                    value={editBowlingStyle}
+                    onChange={(e) =>
+                      setEditBowlingStyle(e.target.value as BowlingStyle)
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                  >
+                    {BOWLING_STYLES.map((bs) => (
+                      <option key={bs.value} value={bs.value}>
+                        {bs.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-sky-300 font-semibold cursor-pointer bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  checked={editIsOverseas}
+                  onChange={(e) => setEditIsOverseas(e.target.checked)}
+                  className="accent-sky-500 w-4 h-4"
+                />
+                <span>✈ Overseas Player</span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingPlayer(null)}
+                  className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+                >
+                  Save Changes →
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Career Stats Modal */}
         {inspectedPlayer && modalStatsBlock && (
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
             <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
@@ -722,6 +965,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
           </div>
         )}
 
+        {/* Add / Cross-Format Import Player Modal */}
         {showAddModal && (
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
             <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
@@ -749,7 +993,10 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                 <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
                   <button
                     type="button"
-                    onClick={() => setAddModalTab('IMPORT')}
+                    onClick={() => {
+                      setAddModalTab('IMPORT');
+                      setDuplicateNamePrompt(null);
+                    }}
                     className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
                       addModalTab === 'IMPORT'
                         ? 'bg-sky-500 text-slate-950'
@@ -760,7 +1007,10 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAddModalTab('CREATE')}
+                    onClick={() => {
+                      setAddModalTab('CREATE');
+                      setDuplicateNamePrompt(null);
+                    }}
                     className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
                       addModalTab === 'CREATE'
                         ? 'bg-emerald-500 text-slate-950'
@@ -808,7 +1058,8 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                                     {cand.name}
                                   </div>
                                   <div className="text-[11px] text-slate-400">
-                                    {cand.role} • {cand.bowlingStyle ?? 'RM'}
+                                    {shortRoleBadge(cand.role)} •{' '}
+                                    {cand.bowlingStyle ?? 'RM'}
                                   </div>
                                 </div>
                               </div>
@@ -844,27 +1095,71 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                       required
                       placeholder="e.g., Yashasvi Jaiswal"
                       value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
+                      onChange={(e) => {
+                        setNewName(e.target.value);
+                        setDuplicateNamePrompt(null);
+                      }}
                       className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
                     />
                   </div>
 
+                  {duplicateNamePrompt?.alreadyInCurrent && (
+                    <div className="bg-amber-500/15 border border-amber-400/50 text-amber-200 rounded-xl p-3 text-xs font-semibold">
+                      <strong>{newName.trim()}</strong> is already in the{' '}
+                      {isFranchiseTeam
+                        ? `${activeTeam.name} squad`
+                        : `${selectedFormat} squad`}
+                      .
+                    </div>
+                  )}
+
+                  {duplicateNamePrompt?.existingInOtherFormat && (
+                    <div className="bg-sky-500/15 border border-sky-400/50 text-sky-200 rounded-xl p-3 space-y-2.5 text-xs">
+                      <div>
+                        <strong>
+                          {duplicateNamePrompt.existingInOtherFormat.name}
+                        </strong>{' '}
+                        is already in{' '}
+                        <strong>{duplicateNamePrompt.otherFormatsText}</strong>,
+                        not in <strong>{selectedFormat}</strong>. Add them into{' '}
+                        <strong>{selectedFormat}</strong> now?
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={handleConfirmAddExistingToCurrentFormat}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+                        >
+                          Yes, Add to {selectedFormat}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDuplicateNamePrompt(null)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 font-semibold text-xs cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
-                        Primary Role
+                        Role
                       </label>
                       <select
                         value={newRole}
                         onChange={(e) =>
-                          setNewRole(e.target.value as Player['role'])
+                          setNewRole(e.target.value as PlayerRole)
                         }
                         className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
                       >
-                        <option value="BATTER">Batter</option>
-                        <option value="ALL_ROUNDER">All-Rounder</option>
-                        <option value="WICKETKEEPER">Wicketkeeper</option>
-                        <option value="BOWLER">Bowler</option>
+                        {PLAYER_ROLES.map((r) => (
+                          <option key={r.value} value={r.value}>
+                            {r.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
@@ -1062,7 +1357,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Captain --</option>
               {activeFormatSquad.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.role})
+                  {p.name} ({shortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -1084,7 +1379,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Vice-Captain --</option>
               {activeFormatSquad.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.role})
+                  {p.name} ({shortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -1106,7 +1401,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Wicketkeeper --</option>
               {keeperDropdownPool.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.role})
+                  {p.name} ({shortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -1217,13 +1512,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                             </span>
                           )}
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
-                            {p.role === 'ALL_ROUNDER'
-                              ? 'AR'
-                              : p.role === 'WICKETKEEPER'
-                              ? 'WK'
-                              : p.role === 'BOWLER'
-                              ? 'BOWL'
-                              : 'BAT'}
+                            {shortRoleBadge(p.role)}
                             {p.bowlingStyle ? ` • ${p.bowlingStyle}` : ''}
                           </span>
                           {isCap && (
@@ -1262,9 +1551,16 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                         {econ}
                       </td>
                       <td
-                        className="py-2.5 px-4 text-right whitespace-nowrap"
+                        className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditPlayer(p)}
+                          className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Edit
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleRemoveFromSquad(p)}
@@ -1287,6 +1583,14 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
 
   return (
     <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-4xl mx-auto space-y-6">
+      <input
+        ref={restoreFileRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleRestoreFile}
+        className="hidden"
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold">Manage Squads</h1>
@@ -1295,13 +1599,35 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
           </p>
         </div>
 
-        <button
-          onClick={onBack}
-          className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-300 cursor-pointer"
-        >
-          ← Back
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleExportBackup}
+            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300 cursor-pointer"
+          >
+            💾 Export Backup
+          </button>
+          <button
+            type="button"
+            onClick={() => restoreFileRef.current?.click()}
+            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-sky-300 cursor-pointer"
+          >
+            📂 Restore Backup
+          </button>
+          <button
+            onClick={onBack}
+            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-300 cursor-pointer"
+          >
+            ← Back
+          </button>
+        </div>
       </div>
+
+      {feedbackMsg && (
+        <div className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 px-4 py-2.5 rounded-xl text-xs font-semibold">
+          {feedbackMsg}
+        </div>
+      )}
 
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5">

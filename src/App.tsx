@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, seedInitialDataIfEmpty } from './db/database';
+import {
+  db,
+  exportDatabaseBackupJson,
+  importDatabaseBackupJson,
+  seedInitialDataIfEmpty,
+} from './db/database';
 import {
   adjustBattingOrder,
   confirmPendingTransition,
@@ -115,6 +120,12 @@ export default function App() {
   const [keeperPromptBowlerId, setKeeperPromptBowlerId] = useState<string | null>(null);
   const [replacementKeeperId, setReplacementKeeperId] = useState<string>('');
 
+  const [backupBanner, setBackupBanner] = useState<{
+    type: 'OK' | 'ERR';
+    text: string;
+  } | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     seedInitialDataIfEmpty();
   }, []);
@@ -159,6 +170,60 @@ export default function App() {
     () => Object.fromEntries(playersList.map((p) => [p.id, p])),
     [playersList]
   );
+
+  const handleExportBackup = async () => {
+    try {
+      const jsonStr = await exportDatabaseBackupJson();
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bcg-cricket-backup-${dateStamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setBackupBanner({
+        type: 'OK',
+        text: 'Backup exported successfully! Keep the .json file safe before major updates.',
+      });
+    } catch (err) {
+      setBackupBanner({
+        type: 'ERR',
+        text: err instanceof Error ? err.message : 'Failed to export backup.',
+      });
+    }
+  };
+
+  const handleRestoreFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const ok = window.confirm(
+      `Restore database from "${file.name}"? This will replace current teams, players, matches, and tournaments with the backup snapshot.`
+    );
+    if (!ok) return;
+
+    try {
+      const text = await file.text();
+      const summary = await importDatabaseBackupJson(text);
+      setActiveMatchId(null);
+      setBackupBanner({
+        type: 'OK',
+        text: `Restored ${summary.teamsCount} teams, ${summary.playersCount} players, ${summary.matchesCount} matches & ${summary.tournamentsCount} tournaments.`,
+      });
+    } catch (err) {
+      setBackupBanner({
+        type: 'ERR',
+        text:
+          err instanceof Error ? err.message : 'Failed to restore backup file.',
+      });
+    }
+  };
 
   const handleDeleteRecentMatch = async (
     matchId: string,
@@ -229,12 +294,20 @@ export default function App() {
           isEaTheme ? 'theme-ea-2007' : 'bg-slate-950 text-white'
         }`}
       >
+        <input
+          ref={restoreInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleRestoreFileChange}
+          className="hidden"
+        />
+
         <div
           className={`max-w-lg w-full rounded-2xl p-6 sm:p-8 space-y-6 shadow-2xl ${
             isEaTheme ? 'ea-card' : 'bg-slate-900 border border-slate-800'
           }`}
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] uppercase tracking-widest font-bold text-slate-400">
               {isEaTheme ? 'EA CRICKET 07 RETRO' : 'MODERN BROADCAST'}
             </span>
@@ -262,6 +335,25 @@ export default function App() {
               {teamsList.length} Teams Loaded (21 International • 10 IPL • 8 BBL)
             </p>
           </div>
+
+          {backupBanner && (
+            <div
+              className={`px-4 py-2.5 rounded-xl text-xs font-semibold border flex items-center justify-between gap-2 ${
+                backupBanner.type === 'OK'
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+              }`}
+            >
+              <span>{backupBanner.text}</span>
+              <button
+                type="button"
+                onClick={() => setBackupBanner(null)}
+                className="text-[11px] underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <button
@@ -310,6 +402,28 @@ export default function App() {
               </p>
             </button>
           </div>
+
+          <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-400 font-medium">
+              Local IndexedDB Snapshot:
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleExportBackup}
+                className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300 cursor-pointer"
+              >
+                💾 Export Backup
+              </button>
+              <button
+                type="button"
+                onClick={() => restoreInputRef.current?.click()}
+                className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-sky-300 cursor-pointer"
+              >
+                📂 Restore Backup
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -322,6 +436,14 @@ export default function App() {
           isEaTheme ? 'theme-ea-2007' : 'bg-slate-950 text-white'
         }`}
       >
+        <input
+          ref={restoreInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleRestoreFileChange}
+          className="hidden"
+        />
+
         <div
           className={`max-w-md w-full rounded-2xl p-6 space-y-6 ${
             isEaTheme ? 'ea-card' : 'bg-slate-900 border border-slate-800'
@@ -347,6 +469,18 @@ export default function App() {
               ← Back
             </button>
           </div>
+
+          {backupBanner && (
+            <div
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border ${
+                backupBanner.type === 'OK'
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+              }`}
+            >
+              {backupBanner.text}
+            </div>
+          )}
 
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wider text-slate-300 font-semibold">
@@ -393,6 +527,23 @@ export default function App() {
               className="w-full py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-base transition cursor-pointer"
             >
               ⚔️ Start / View Bilateral Series
+            </button>
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              className="flex-1 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-emerald-300 cursor-pointer"
+            >
+              💾 Export Backup
+            </button>
+            <button
+              type="button"
+              onClick={() => restoreInputRef.current?.click()}
+              className="flex-1 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-sky-300 cursor-pointer"
+            >
+              📂 Restore Backup
             </button>
           </div>
 
@@ -466,12 +617,18 @@ export default function App() {
     );
   }
 
+  // ================= ACTIVE MATCH SCREEN =================
   const currentInnings = match.inningsList[match.inningsList.length - 1];
   const battingTeam = teamsMap[currentInnings.battingTeamId];
   const bowlingTeam = teamsMap[currentInnings.bowlingTeamId];
   const striker = currentInnings.battingCard[match.state.strikerId];
   const nonStriker = currentInnings.battingCard[match.state.nonStrikerId];
   const bowler = currentInnings.bowlingCard[match.state.currentBowlerId];
+
+  const activeCaptainId =
+    currentInnings.battingTeamId === match.teamAId
+      ? match.captainAId ?? teamsMap[match.teamAId]?.captainId
+      : match.captainBId ?? teamsMap[match.teamBId]?.captainId;
 
   const isIplMatch =
     match.teamAId.startsWith('ipl_') && match.teamBId.startsWith('ipl_');
@@ -882,6 +1039,7 @@ export default function App() {
                   >
                     <span>
                       {idx + 1}. {card.name}
+                      {id === activeCaptainId ? ' (c)' : ''}
                       {id === activeKeeperId ? ' 🧤' : ''}
                     </span>
                     <span className="text-[11px] text-slate-400">
@@ -1015,6 +1173,11 @@ export default function App() {
                 <div className="text-emerald-400 font-extrabold text-lg">
                   {match.result}
                 </div>
+                {match.playerOfTheMatchSummary && (
+                  <div className="text-xs text-amber-300 font-bold">
+                    🏅 M.O.M.: {match.playerOfTheMatchSummary}
+                  </div>
+                )}
                 <div className="flex sm:justify-end gap-2">
                   {match.status === 'TIED' && match.allowSuperOver && (
                     <button
@@ -1147,7 +1310,6 @@ export default function App() {
           )}
         </div>
 
-        {/* Player of the Match (M.O.M.) Card + Manual Override on Completed/Tied Matches */}
         {(match.status === 'COMPLETED' || match.status === 'TIED') &&
           match.playerOfTheMatchId && (
             <div className="bg-amber-500/15 border border-amber-400/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1225,6 +1387,10 @@ export default function App() {
                 const roleLabel =
                   p?.role === 'ALL_ROUNDER'
                     ? 'AR'
+                    : p?.role === 'BOWLING_ALL_ROUNDER'
+                    ? 'BOWL-AR'
+                    : p?.role === 'BATTING_ALL_ROUNDER'
+                    ? 'BAT-AR'
                     : p?.role === 'WICKETKEEPER'
                     ? 'WK'
                     : p?.role === 'BOWLER'
@@ -1254,6 +1420,7 @@ export default function App() {
             currentBowlerId={match.state.currentBowlerId}
             activeInningsNumber={currentInnings.inningsNumber}
             isMatchLive={match.status === 'LIVE' && !pendingTransition}
+            captainId={activeCaptainId}
           />
         ) : (
           <>
@@ -1314,7 +1481,11 @@ export default function App() {
                 <div className="flex justify-between font-bold text-emerald-400">
                   <span>
                     🏏 {striker?.name}
-                    {playersMap[striker?.playerId]?.isCaptain ? ' (C)' : ''} *
+                    {striker?.playerId === activeCaptainId ||
+                    playersMap[striker?.playerId]?.isCaptain
+                      ? ' (c)'
+                      : ''}{' '}
+                    *
                   </span>
                   <span>
                     {striker?.runs} ({striker?.balls})
@@ -1323,7 +1494,10 @@ export default function App() {
                 <div className="flex justify-between text-slate-300">
                   <span>
                     {nonStriker?.name}
-                    {playersMap[nonStriker?.playerId]?.isCaptain ? ' (C)' : ''}
+                    {nonStriker?.playerId === activeCaptainId ||
+                    playersMap[nonStriker?.playerId]?.isCaptain
+                      ? ' (c)'
+                      : ''}
                   </span>
                   <span>
                     {nonStriker?.runs} ({nonStriker?.balls})
