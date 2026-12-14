@@ -87,6 +87,7 @@ export interface Player {
   isViceCaptain?: boolean;
   isWicketkeeper?: boolean;
   isOverseas?: boolean;
+  linkedPlayerIds?: string[];
   formats?: MatchFormat[];
   formatStats?: Partial<Record<MatchFormat, FormatCareerStats>>;
   leagueStats?: Partial<Record<FranchiseLeague, FormatCareerStats>>;
@@ -187,11 +188,15 @@ export interface BallEvent {
 }
 
 export interface PendingMatchTransition {
-  type: 'INNINGS_BREAK' | 'MATCH_END';
+  type: 'INNINGS_BREAK' | 'FOLLOW_ON' | 'MATCH_END';
   title: string;
   subtitle: string;
   nextInningsNumber?: 2 | 3 | 4;
   nextTarget?: number;
+  followOnBattingTeamId?: string;
+  followOnBowlingTeamId?: string;
+  normalBattingTeamId?: string;
+  normalBowlingTeamId?: string;
   finalStatus?: 'COMPLETED' | 'TIED';
   finalResult?: string;
 }
@@ -214,8 +219,8 @@ export interface MatchState {
   lastDrsEvent?: DrsReviewEvent | null;
   lastMilestone?: string | null;
   pendingTransition?: PendingMatchTransition | null;
+  followOnEnforced?: boolean;
 
-  // Test Match 5-Day & Dynamic Over-Rate Tracking
   currentDay?: number;
   dayOversBowled?: number;
   dayOversTarget?: number;
@@ -316,6 +321,8 @@ export interface Tournament {
     | 'CUSTOM';
   matchFormat: MatchFormat;
   teamIds: string[];
+  squadByTeamId?: Record<string, string[]>;
+  initialGroupAssignments?: Record<string, string>;
   linkedSeriesIds?: string[];
   fixtures: TournamentFixture[];
   pointsTable: PointsTableEntry[];

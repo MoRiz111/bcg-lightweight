@@ -68,13 +68,15 @@ function formatBallChip(ev: BallEvent): { label: string; style: string } {
   if (ev.runs === 4) {
     return {
       label: '4',
-      style: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-extrabold',
+      style:
+        'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-extrabold',
     };
   }
   if (ev.runs === 6) {
     return {
       label: '6',
-      style: 'bg-purple-500/20 text-purple-300 border-purple-500/40 font-extrabold',
+      style:
+        'bg-purple-500/20 text-purple-300 border-purple-500/40 font-extrabold',
     };
   }
   if (ev.runs === 0) {
@@ -117,7 +119,9 @@ export default function App() {
   const [swapBatterSource, setSwapBatterSource] = useState<string | null>(null);
   const [simBusyLabel, setSimBusyLabel] = useState<string | null>(null);
 
-  const [keeperPromptBowlerId, setKeeperPromptBowlerId] = useState<string | null>(null);
+  const [keeperPromptBowlerId, setKeeperPromptBowlerId] = useState<string | null>(
+    null
+  );
   const [replacementKeeperId, setReplacementKeeperId] = useState<string>('');
 
   const [backupBanner, setBackupBanner] = useState<{
@@ -617,7 +621,6 @@ export default function App() {
     );
   }
 
-  // ================= ACTIVE MATCH SCREEN =================
   const currentInnings = match.inningsList[match.inningsList.length - 1];
   const battingTeam = teamsMap[currentInnings.battingTeamId];
   const bowlingTeam = teamsMap[currentInnings.bowlingTeamId];
@@ -625,7 +628,6 @@ export default function App() {
   const nonStriker = currentInnings.battingCard[match.state.nonStrikerId];
   const bowler = currentInnings.bowlingCard[match.state.currentBowlerId];
 
-  // Deterministic captain lookup per team
   const getCaptainIdForTeam = (tId: string): string | undefined =>
     tId === match.teamAId ? match.captainAId : match.captainBId;
 
@@ -633,7 +635,6 @@ export default function App() {
     currentInnings.battingTeamId
   );
 
-  // Single active wicketkeeper lookup per team
   const getActiveKeeperIdForTeam = (tId: string): string => {
     if (tId === currentInnings.battingTeamId) {
       return currentInnings.activeWicketkeeperId;
@@ -848,7 +849,9 @@ export default function App() {
           <div className="bg-emerald-950/95 border-2 border-emerald-400 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xl">
             <div className="space-y-0.5">
               <div className="text-xs uppercase tracking-widest text-emerald-300 font-extrabold">
-                {pendingTransition.type === 'INNINGS_BREAK'
+                {pendingTransition.type === 'FOLLOW_ON'
+                  ? '🏏 FOLLOW-ON DECISION'
+                  : pendingTransition.type === 'INNINGS_BREAK'
                   ? '⏸ INNINGS BREAK'
                   : '🏁 END OF MATCH'}
               </div>
@@ -859,14 +862,32 @@ export default function App() {
                 {pendingTransition.subtitle}
               </div>
             </div>
-            <button
-              onClick={() => confirmPendingTransition(match.id)}
-              className="px-5 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs sm:text-sm shrink-0 cursor-pointer"
-            >
-              {pendingTransition.type === 'INNINGS_BREAK'
-                ? `Start Innings ${pendingTransition.nextInningsNumber} →`
-                : 'View Final Match Summary →'}
-            </button>
+
+            {pendingTransition.type === 'FOLLOW_ON' ? (
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  onClick={() => confirmPendingTransition(match.id, true)}
+                  className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs sm:text-sm cursor-pointer"
+                >
+                  🏏 Enforce Follow-On (Bat Again)
+                </button>
+                <button
+                  onClick={() => confirmPendingTransition(match.id, false)}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs sm:text-sm cursor-pointer"
+                >
+                  ↪ Decline Follow-On (Normal Order)
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => confirmPendingTransition(match.id, false)}
+                className="px-5 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs sm:text-sm shrink-0 cursor-pointer"
+              >
+                {pendingTransition.type === 'INNINGS_BREAK'
+                  ? `Start Innings ${pendingTransition.nextInningsNumber} →`
+                  : 'View Final Match Summary →'}
+              </button>
+            )}
           </div>
         )}
 
@@ -1431,8 +1452,6 @@ export default function App() {
             currentBowlerId={match.state.currentBowlerId}
             activeInningsNumber={currentInnings.inningsNumber}
             isMatchLive={match.status === 'LIVE' && !pendingTransition}
-            teamAId={match.teamAId}
-            teamBId={match.teamBId}
             captainId={activeBattingCaptainId}
             captainAId={match.captainAId}
             captainBId={match.captainBId}

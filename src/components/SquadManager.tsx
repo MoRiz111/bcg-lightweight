@@ -6,7 +6,6 @@ import {
   db,
   exportDatabaseBackupJson,
   importDatabaseBackupJson,
-  normalizePlayerName,
   recordDeletedPlayerId,
 } from '../db/database';
 import type {
@@ -14,7 +13,6 @@ import type {
   FranchiseLeague,
   MatchFormat,
   Player,
-  PlayerRole,
   Team,
 } from '../types/cricket';
 import { TeamLogo } from './TeamLogo';
@@ -38,17 +36,106 @@ const BOWLING_STYLES: { value: BowlingStyle; label: string }[] = [
   { value: 'LWS', label: 'Left-Arm Wrist Spin (LWS)' },
 ];
 
-const PLAYER_ROLES: { value: PlayerRole; label: string; short: string }[] = [
-  { value: 'BATTER', label: 'Batter', short: 'BAT' },
-  { value: 'BATTING_ALL_ROUNDER', label: 'Batting All-Rounder', short: 'BAT-AR' },
-  { value: 'ALL_ROUNDER', label: 'All-Rounder', short: 'AR' },
-  { value: 'BOWLING_ALL_ROUNDER', label: 'Bowling All-Rounder', short: 'BOWL-AR' },
-  { value: 'WICKETKEEPER', label: 'Wicketkeeper', short: 'WK' },
-  { value: 'BOWLER', label: 'Bowler', short: 'BOWL' },
+interface RoleSectionMeta {
+  role: Player['role'];
+  title: string;
+  badge: string;
+  headerClass: string;
+  pillClass: string;
+}
+
+const ROLE_SECTIONS: RoleSectionMeta[] = [
+  {
+    role: 'BATTER',
+    title: 'Batters',
+    badge: 'BAT',
+    headerClass: 'bg-emerald-950/45 border-emerald-500/30 text-emerald-300',
+    pillClass: 'bg-emerald-500/20 text-emerald-300',
+  },
+  {
+    role: 'WICKETKEEPER',
+    title: 'Wicketkeepers',
+    badge: 'WK',
+    headerClass: 'bg-purple-950/45 border-purple-500/30 text-purple-300',
+    pillClass: 'bg-purple-500/20 text-purple-300',
+  },
+  {
+    role: 'BATTING_ALL_ROUNDER',
+    title: 'Batting All-Rounders',
+    badge: 'BAT-AR',
+    headerClass: 'bg-amber-950/40 border-amber-500/30 text-amber-300',
+    pillClass: 'bg-amber-500/20 text-amber-300',
+  },
+  {
+    role: 'ALL_ROUNDER',
+    title: 'All-Rounders',
+    badge: 'AR',
+    headerClass: 'bg-teal-950/40 border-teal-500/30 text-teal-300',
+    pillClass: 'bg-teal-500/20 text-teal-300',
+  },
+  {
+    role: 'BOWLING_ALL_ROUNDER',
+    title: 'Bowling All-Rounders',
+    badge: 'BOWL-AR',
+    headerClass: 'bg-sky-950/40 border-sky-500/30 text-sky-300',
+    pillClass: 'bg-sky-500/20 text-sky-300',
+  },
+  {
+    role: 'BOWLER',
+    title: 'Bowlers',
+    badge: 'BOWL',
+    headerClass: 'bg-indigo-950/45 border-indigo-500/30 text-indigo-300',
+    pillClass: 'bg-indigo-500/20 text-indigo-300',
+  },
 ];
 
-function shortRoleBadge(role: PlayerRole): string {
-  return PLAYER_ROLES.find((r) => r.value === role)?.short ?? 'BAT';
+const ROLE_SORT_PRIORITY: Record<string, number> = Object.fromEntries(
+  ROLE_SECTIONS.map((s, idx) => [s.role, idx])
+);
+
+function getRolePriority(role?: string): number {
+  if (!role) return 99;
+  return ROLE_SORT_PRIORITY[role] ?? 99;
+}
+
+function getShortRoleBadge(role?: string): string {
+  return ROLE_SECTIONS.find((s) => s.role === role)?.badge ?? 'BAT';
+}
+
+function normalizePlayerName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+const VALID_ROLES = new Set<Player['role']>([
+  'BATTER',
+  'WICKETKEEPER',
+  'BATTING_ALL_ROUNDER',
+  'ALL_ROUNDER',
+  'BOWLING_ALL_ROUNDER',
+  'BOWLER',
+]);
+
+const ALL_ROUNDER_ROLES = new Set<Player['role']>([
+  'BATTING_ALL_ROUNDER',
+  'ALL_ROUNDER',
+  'BOWLING_ALL_ROUNDER',
+]);
+
+interface ImportedSquadPlayerEntry {
+  name: string;
+  role?: string;
+  bowlingStyle?: string;
+}
+
+interface ImportedSquadTeamEntry {
+  teamId?: string;
+  teamName?: string;
+  shortName?: string;
+  format?: MatchFormat;
+  captain?: string;
+  viceCaptain?: string;
+  wicketkeeper?: string;
+  players: ImportedSquadPlayerEntry[];
 }
 
 type StatsModalTab =
@@ -119,21 +206,22 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
   const [selectedImportIds, setSelectedImportIds] = useState<string[]>([]);
 
   const [newName, setNewName] = useState('');
-  const [newRole, setNewRole] = useState<PlayerRole>('BATTER');
+  const [newRole, setNewRole] = useState<Player['role']>('BATTER');
   const [newBowlingStyle, setNewBowlingStyle] = useState<BowlingStyle>('RM');
   const [newIsOverseas, setNewIsOverseas] = useState(false);
   const [newFormats, setNewFormats] = useState<MatchFormat[]>(['T20']);
-  const [duplicateNamePrompt, setDuplicateNamePrompt] = useState<{
-    existingInOtherFormat?: Player;
-    otherFormatsText?: string;
-    alreadyInCurrent?: boolean;
-  } | null>(null);
 
-  const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
+  const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
-  const [editRole, setEditRole] = useState<PlayerRole>('BATTER');
+  const [editRole, setEditRole] = useState<Player['role']>('BATTER');
   const [editBowlingStyle, setEditBowlingStyle] = useState<BowlingStyle>('RM');
   const [editIsOverseas, setEditIsOverseas] = useState(false);
+
+  const [showSquadJsonModal, setShowSquadJsonModal] = useState(false);
+  const [squadJsonFormat, setSquadJsonFormat] = useState<MatchFormat>('T20');
+  const [squadJsonText, setSquadJsonText] = useState('');
+  const [squadJsonError, setSquadJsonError] = useState<string | null>(null);
+  const squadJsonFileRef = useRef<HTMLInputElement | null>(null);
 
   const [statsModalPlayerId, setStatsModalPlayerId] = useState<string | null>(
     null
@@ -186,6 +274,183 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
         err instanceof Error ? err.message : 'Failed to restore backup.'
       );
     }
+  };
+
+  const handleSquadJsonFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setSquadJsonText(text);
+      setSquadJsonError(null);
+    } catch (err) {
+      setSquadJsonError(
+        err instanceof Error ? err.message : 'Failed to read squad JSON file.'
+      );
+    }
+  };
+
+  const handleMergeSquadJson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSquadJsonError(null);
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(squadJsonText);
+    } catch {
+      setSquadJsonError('Invalid JSON syntax.');
+      return;
+    }
+
+    const entries: ImportedSquadTeamEntry[] = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray((parsed as { teams?: unknown }).teams)
+      ? (parsed as { teams: ImportedSquadTeamEntry[] }).teams
+      : parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray((parsed as { players?: unknown }).players)
+      ? [parsed as ImportedSquadTeamEntry]
+      : [];
+
+    if (
+      entries.length === 0 ||
+      !entries.every((ent) => ent && Array.isArray(ent.players))
+    ) {
+      setSquadJsonError(
+        'Invalid squad JSON: expected a squad object or array with a "players" array.'
+      );
+      return;
+    }
+
+    const allDbPlayers = await db.players.toArray();
+    const allDbTeams = await db.teams.toArray();
+
+    const resolveTargetTeam = (entry: ImportedSquadTeamEntry): Team | undefined => {
+      if (entry.teamId) {
+        const byId = allDbTeams.find((t) => t.id === entry.teamId);
+        if (byId) return byId;
+      }
+      if (entry.shortName) {
+        const byShort = allDbTeams.find(
+          (t) =>
+            t.shortName.trim().toLowerCase() ===
+            entry.shortName!.trim().toLowerCase()
+        );
+        if (byShort) return byShort;
+      }
+      if (entry.teamName) {
+        const byName = allDbTeams.find(
+          (t) =>
+            t.name.trim().toLowerCase() === entry.teamName!.trim().toLowerCase()
+        );
+        if (byName) return byName;
+      }
+      return undefined;
+    };
+
+    const playersToPut: Player[] = [];
+    let addedCount = 0;
+    let updatedRoleOrFormatCount = 0;
+
+    for (const entry of entries) {
+      const targetTeam = resolveTargetTeam(entry);
+      if (!targetTeam) continue;
+
+      const isFranchise =
+        targetTeam.category === 'IPL' ||
+        targetTeam.category === 'BBL' ||
+        targetTeam.id.startsWith('ipl_') ||
+        targetTeam.id.startsWith('bbl_');
+
+      const targetFmt: MatchFormat = entry.format ?? squadJsonFormat;
+      const teamExistingPlayers = [
+        ...allDbPlayers.filter((p) => p.teamId === targetTeam.id),
+        ...playersToPut.filter((p) => p.teamId === targetTeam.id),
+      ];
+
+      for (const pEntry of entry.players) {
+        if (!pEntry || !pEntry.name || !pEntry.name.trim()) continue;
+        const normName = normalizePlayerName(pEntry.name);
+        const existing = teamExistingPlayers.find(
+          (p) => normalizePlayerName(p.name) === normName
+        );
+
+        const incomingRole =
+          pEntry.role && VALID_ROLES.has(pEntry.role as Player['role'])
+            ? (pEntry.role as Player['role'])
+            : undefined;
+        const incomingStyle =
+          (pEntry.bowlingStyle as BowlingStyle | undefined) ?? 'RM';
+
+        if (existing) {
+          let changed = false;
+          let nextRole = existing.role;
+          if (incomingRole && ALL_ROUNDER_ROLES.has(incomingRole)) {
+            if (existing.role !== incomingRole) {
+              nextRole = incomingRole;
+              changed = true;
+            }
+          }
+
+          let nextFormats = existing.formats;
+          if (!isFranchise) {
+            const baseFormats = existing.formats ?? ['T20', 'ODI'];
+            if (!baseFormats.includes(targetFmt)) {
+              nextFormats = [...baseFormats, targetFmt];
+              changed = true;
+            }
+          }
+
+          if (changed) {
+            const updated: Player = {
+              ...existing,
+              role: nextRole,
+              ...(nextFormats ? { formats: nextFormats } : {}),
+            };
+            const idxInPut = playersToPut.findIndex(
+              (x) => x.id === existing.id
+            );
+            if (idxInPut >= 0) {
+              playersToPut[idxInPut] = updated;
+            } else {
+              playersToPut.push(updated);
+            }
+            updatedRoleOrFormatCount++;
+          }
+        } else {
+          const created = createEmptyPlayer(
+            `${targetTeam.id}_imp_${Date.now()}_${Math.random()
+              .toString(36)
+              .slice(2, 7)}`,
+            targetTeam.id,
+            pEntry.name.trim(),
+            incomingRole ?? 'BATTER',
+            {
+              bowlingStyle: incomingStyle,
+              isWicketkeeper: incomingRole === 'WICKETKEEPER',
+              ...(isFranchise ? {} : { formats: [targetFmt] }),
+            }
+          );
+          playersToPut.push(created);
+          addedCount++;
+        }
+      }
+    }
+
+    if (playersToPut.length > 0) {
+      await db.players.bulkPut(playersToPut);
+    }
+
+    setShowSquadJsonModal(false);
+    setSquadJsonText('');
+    flashMessage(
+      `Squad JSON merged: ${addedCount} added, ${updatedRoleOrFormatCount} updated (existing stats preserved).`
+    );
   };
 
   const filteredTeams = useMemo(() => {
@@ -244,17 +509,49 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
 
   const activeFormatSquad = useMemo(() => {
     if (!activeTeam) return [];
-    if (isFranchiseTeam) return teamAllPlayers;
-    return teamAllPlayers.filter(
-      (p) => !p.formats || p.formats.includes(selectedFormat)
-    );
+    const baseList = isFranchiseTeam
+      ? teamAllPlayers
+      : teamAllPlayers.filter(
+          (p) => !p.formats || p.formats.includes(selectedFormat)
+        );
+
+    return [...baseList].sort((a, b) => {
+      const roleDiff = getRolePriority(a.role) - getRolePriority(b.role);
+      if (roleDiff !== 0) return roleDiff;
+      return a.name.localeCompare(b.name);
+    });
   }, [activeTeam, isFranchiseTeam, teamAllPlayers, selectedFormat]);
+
+  const groupedSquadSections = useMemo(() => {
+    const sections = ROLE_SECTIONS.map((meta) => ({
+      ...meta,
+      members: activeFormatSquad.filter((p) => p.role === meta.role),
+    })).filter((sec) => sec.members.length > 0);
+
+    const knownRoles = new Set(ROLE_SECTIONS.map((s) => s.role));
+    const others = activeFormatSquad.filter((p) => !knownRoles.has(p.role));
+    if (others.length > 0) {
+      sections.push({
+        role: 'BATTER',
+        title: 'Other Roles',
+        badge: 'OTHER',
+        headerClass: 'bg-slate-800/70 border-slate-700 text-slate-300',
+        pillClass: 'bg-slate-800 text-slate-300',
+        members: others,
+      });
+    }
+    return sections;
+  }, [activeFormatSquad]);
 
   const crossFormatImportCandidates = useMemo(() => {
     if (!activeTeam || isFranchiseTeam) return [];
-    return teamAllPlayers.filter(
-      (p) => p.formats && !p.formats.includes(selectedFormat)
-    );
+    return teamAllPlayers
+      .filter((p) => p.formats && !p.formats.includes(selectedFormat))
+      .sort((a, b) => {
+        const roleDiff = getRolePriority(a.role) - getRolePriority(b.role);
+        if (roleDiff !== 0) return roleDiff;
+        return a.name.localeCompare(b.name);
+      });
   }, [activeTeam, isFranchiseTeam, teamAllPlayers, selectedFormat]);
 
   const activeLeadership = useMemo(() => {
@@ -345,9 +642,39 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
 
     flashMessage(
       roleKey === 'wicketkeeperId'
-        ? 'Wicketkeeper updated'
-        : 'Leadership updated'
+        ? 'Wicketkeeper updated!'
+        : 'Leadership updated!'
     );
+  };
+
+  const handleOpenEditPlayer = (player: Player) => {
+    setEditingPlayerId(player.id);
+    setEditName(player.name);
+    setEditRole(player.role);
+    setEditBowlingStyle((player.bowlingStyle as BowlingStyle) ?? 'RM');
+    setEditIsOverseas(Boolean(player.isOverseas));
+  };
+
+  const handleSaveEditPlayer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPlayerId || !editName.trim()) return;
+
+    const target = players.find((p) => p.id === editingPlayerId);
+    if (!target) return;
+
+    const trimmedName = editName.trim();
+    const isWkRole = editRole === 'WICKETKEEPER';
+
+    await db.players.update(editingPlayerId, {
+      name: trimmedName,
+      role: editRole,
+      bowlingStyle: editBowlingStyle,
+      isOverseas: editIsOverseas,
+      isWicketkeeper: isWkRole ? true : Boolean(target.isWicketkeeper),
+    });
+
+    setEditingPlayerId(null);
+    flashMessage(`Updated ${trimmedName}!`);
   };
 
   const handleOpenAddModal = () => {
@@ -357,7 +684,6 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     setNewBowlingStyle('RM');
     setNewIsOverseas(false);
     setNewFormats(isFranchiseTeam ? ['T20'] : [selectedFormat]);
-    setDuplicateNamePrompt(null);
     setAddModalTab(
       !isFranchiseTeam && crossFormatImportCandidates.length > 0
         ? 'IMPORT'
@@ -385,7 +711,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     if (toUpdate.length > 0) {
       await db.players.bulkPut(toUpdate);
       flashMessage(
-        `Added ${toUpdate.length} player(s) to ${activeTeam.shortName} ${selectedFormat} squad`
+        `Added ${toUpdate.length} player(s) to ${activeTeam.shortName} ${selectedFormat} squad!`
       );
     }
     setShowAddModal(false);
@@ -395,36 +721,45 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     e.preventDefault();
     if (!activeTeam || !newName.trim()) return;
 
-    const normTarget = normalizePlayerName(newName);
-    const matchingSameTeam = teamAllPlayers.filter(
-      (p) => normalizePlayerName(p.name) === normTarget
+    const trimmedName = newName.trim();
+    const existingSameName = teamAllPlayers.find(
+      (p) => normalizePlayerName(p.name) === normalizePlayerName(trimmedName)
     );
 
-    if (isFranchiseTeam) {
-      if (matchingSameTeam.length > 0) {
-        setDuplicateNamePrompt({ alreadyInCurrent: true });
-        return;
-      }
-    } else {
-      const inCurrentFmt = matchingSameTeam.find(
-        (p) => !p.formats || p.formats.includes(selectedFormat)
-      );
-      if (inCurrentFmt) {
-        setDuplicateNamePrompt({ alreadyInCurrent: true });
+    if (existingSameName) {
+      if (isFranchiseTeam) {
+        flashMessage(
+          `${existingSameName.name} is already present in ${activeTeam.name}.`
+        );
         return;
       }
 
-      const inOtherFmt = matchingSameTeam.find(
-        (p) => p.formats && !p.formats.includes(selectedFormat)
-      );
-      if (inOtherFmt) {
-        setDuplicateNamePrompt({
-          existingInOtherFormat: inOtherFmt,
-          otherFormatsText:
-            (inOtherFmt.formats ?? []).join(', ') || 'other formats',
-        });
+      const inCurrentFormat =
+        !existingSameName.formats ||
+        existingSameName.formats.includes(selectedFormat);
+
+      if (inCurrentFormat) {
+        flashMessage(
+          `${existingSameName.name} is already present in the ${selectedFormat} squad.`
+        );
         return;
       }
+
+      const otherFmts =
+        (existingSameName.formats ?? []).join(', ') || 'another format';
+      const shouldAdd = window.confirm(
+        `${existingSameName.name} is already present in ${otherFmts}. Do you want to add the player into the ${selectedFormat} squad?`
+      );
+      if (!shouldAdd) return;
+
+      await db.players.update(existingSameName.id, {
+        formats: [...(existingSameName.formats ?? []), selectedFormat],
+      });
+      setShowAddModal(false);
+      flashMessage(
+        `Added ${existingSameName.name} into the ${selectedFormat} squad!`
+      );
+      return;
     }
 
     const formatsToAssign: MatchFormat[] = isFranchiseTeam
@@ -437,7 +772,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     const created = createEmptyPlayer(
       newId,
       activeTeam.id,
-      newName.trim(),
+      trimmedName,
       newRole,
       {
         bowlingStyle: newBowlingStyle,
@@ -448,45 +783,8 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     );
 
     await db.players.add(created);
-    flashMessage(`Created ${created.name} and added to squad`);
+    flashMessage(`Created ${created.name} and added to squad!`);
     setShowAddModal(false);
-  };
-
-  const handleConfirmAddExistingToCurrentFormat = async () => {
-    const target = duplicateNamePrompt?.existingInOtherFormat;
-    if (!target) return;
-    const nextFormats = Array.from(
-      new Set([...(target.formats ?? []), selectedFormat])
-    );
-    await db.players.update(target.id, { formats: nextFormats });
-    setDuplicateNamePrompt(null);
-    setShowAddModal(false);
-    flashMessage(`Added ${target.name} to ${selectedFormat} squad`);
-  };
-
-  const handleOpenEditPlayer = (p: Player) => {
-    setEditingPlayer(p);
-    setEditName(p.name);
-    setEditRole(p.role);
-    setEditBowlingStyle(p.bowlingStyle ?? 'RM');
-    setEditIsOverseas(Boolean(p.isOverseas));
-  };
-
-  const handleSaveEditedPlayer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingPlayer || !editName.trim()) return;
-
-    await db.players.update(editingPlayer.id, {
-      name: editName.trim(),
-      role: editRole,
-      bowlingStyle: editBowlingStyle,
-      isOverseas: editIsOverseas,
-      isWicketkeeper:
-        editRole === 'WICKETKEEPER' || Boolean(editingPlayer.isWicketkeeper),
-    });
-
-    setEditingPlayer(null);
-    flashMessage(`Updated ${editName.trim()}`);
   };
 
   const handleRemoveFromSquad = async (player: Player) => {
@@ -501,7 +799,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     if (isFranchiseTeam) {
       recordDeletedPlayerId(player.id);
       await db.players.delete(player.id);
-      flashMessage(`Removed ${player.name} from ${activeTeam.shortName}`);
+      flashMessage(`Removed ${player.name} from ${activeTeam.shortName}.`);
       return;
     }
 
@@ -511,11 +809,11 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     if (remainingFormats.length === 0) {
       recordDeletedPlayerId(player.id);
       await db.players.delete(player.id);
-      flashMessage(`Deleted ${player.name} (no remaining format squads)`);
+      flashMessage(`Deleted ${player.name} (no remaining format squads).`);
     } else {
       await db.players.update(player.id, { formats: remainingFormats });
       flashMessage(
-        `Removed ${player.name} from ${activeTeam.shortName} ${selectedFormat} squad`
+        `Removed ${player.name} from ${activeTeam.shortName} ${selectedFormat} squad.`
       );
     }
   };
@@ -533,6 +831,99 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     () => players.find((p) => p.id === statsModalPlayerId),
     [players, statsModalPlayerId]
   );
+
+  const renderSquadJsonModal = () =>
+    showSquadJsonModal && (
+      <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+          <input
+            ref={squadJsonFileRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleSquadJsonFileChange}
+            className="hidden"
+          />
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-extrabold text-white">
+                📥 Import Squad JSON (Non-Destructive Merge)
+              </h3>
+              <p className="text-xs text-slate-400">
+                Adds missing players, preserves existing stats, and updates all-rounder sub-roles
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSquadJsonModal(false)}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+
+          <form onSubmit={handleMergeSquadJson} className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-300">
+                Default Format:
+                <select
+                  value={squadJsonFormat}
+                  onChange={(e) =>
+                    setSquadJsonFormat(e.target.value as MatchFormat)
+                  }
+                  className="ml-2 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white"
+                >
+                  <option value="T20">T20</option>
+                  <option value="ODI">ODI</option>
+                  <option value="TEST">TEST</option>
+                </select>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => squadJsonFileRef.current?.click()}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-sky-300 cursor-pointer"
+              >
+                📂 Choose .json File
+              </button>
+            </div>
+
+            <textarea
+              rows={8}
+              value={squadJsonText}
+              onChange={(e) => {
+                setSquadJsonText(e.target.value);
+                setSquadJsonError(null);
+              }}
+              placeholder='[{"teamId":"team_ind","players":[{"name":"Hardik Pandya","role":"ALL_ROUNDER","bowlingStyle":"RFM"}]}]'
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 font-mono text-xs text-white"
+            />
+
+            {squadJsonError && (
+              <div className="text-xs text-rose-400 font-semibold">
+                {squadJsonError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSquadJsonModal(false)}
+                className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!squadJsonText.trim()}
+                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs cursor-pointer"
+              >
+                Merge Squads →
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
 
   if (activeTeam) {
     const keeperCandidates = activeFormatSquad.filter(
@@ -631,102 +1022,118 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
 
     return (
       <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
-        {editingPlayer && (
+        {renderSquadJsonModal()}
+
+        {editingPlayerId && (
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-            <form
-              onSubmit={handleSaveEditedPlayer}
-              className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl"
-            >
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-extrabold text-white">
-                  Edit Player — {editingPlayer.name}
-                </h3>
+                <div>
+                  <h3 className="text-base font-extrabold text-white">
+                    ✏️ Edit Player Details
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Update name, role, bowling style, or overseas status
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setEditingPlayer(null)}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                  onClick={() => setEditingPlayerId(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
                 >
                   ✕
                 </button>
               </div>
 
-              <div>
-                <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
-                  Player Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+              <form onSubmit={handleSaveEditPlayer} className="space-y-3.5">
                 <div>
                   <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
-                    Role
+                    Player Name
                   </label>
-                  <select
-                    value={editRole}
-                    onChange={(e) => setEditRole(e.target.value as PlayerRole)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-                  >
-                    {PLAYER_ROLES.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                  />
                 </div>
 
-                <div>
-                  <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
-                    Bowling Style
-                  </label>
-                  <select
-                    value={editBowlingStyle}
-                    onChange={(e) =>
-                      setEditBowlingStyle(e.target.value as BowlingStyle)
-                    }
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-                  >
-                    {BOWLING_STYLES.map((bs) => (
-                      <option key={bs.value} value={bs.value}>
-                        {bs.label}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                      Primary Role
+                    </label>
+                    <select
+                      value={editRole}
+                      onChange={(e) =>
+                        setEditRole(e.target.value as Player['role'])
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                    >
+                      <option value="BATTER">Batter</option>
+                      <option value="WICKETKEEPER">Wicketkeeper</option>
+                      <option value="BATTING_ALL_ROUNDER">
+                        Batting All-Rounder
                       </option>
-                    ))}
-                  </select>
+                      <option value="ALL_ROUNDER">All-Rounder</option>
+                      <option value="BOWLING_ALL_ROUNDER">
+                        Bowling All-Rounder
+                      </option>
+                      <option value="BOWLER">Bowler</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                      Bowling Style
+                    </label>
+                    <select
+                      value={editBowlingStyle}
+                      onChange={(e) =>
+                        setEditBowlingStyle(e.target.value as BowlingStyle)
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                    >
+                      {BOWLING_STYLES.map((bs) => (
+                        <option key={bs.value} value={bs.value}>
+                          {bs.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              </div>
 
-              <label className="flex items-center gap-2 text-xs text-sky-300 font-semibold cursor-pointer bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5">
-                <input
-                  type="checkbox"
-                  checked={editIsOverseas}
-                  onChange={(e) => setEditIsOverseas(e.target.checked)}
-                  className="accent-sky-500 w-4 h-4"
-                />
-                <span>✈ Overseas Player</span>
-              </label>
+                {isFranchiseTeam && (
+                  <label className="flex items-center gap-2 text-xs text-sky-300 font-semibold cursor-pointer bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={editIsOverseas}
+                      onChange={(e) => setEditIsOverseas(e.target.checked)}
+                      className="accent-sky-500 w-4 h-4"
+                    />
+                    <span>✈ Overseas Player</span>
+                  </label>
+                )}
 
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setEditingPlayer(null)}
-                  className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer"
-                >
-                  Save Changes →
-                </button>
-              </div>
-            </form>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingPlayerId(null)}
+                    className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!editName.trim()}
+                    className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs cursor-pointer"
+                  >
+                    Save Changes
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
 
@@ -990,10 +1397,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                 <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
                   <button
                     type="button"
-                    onClick={() => {
-                      setAddModalTab('IMPORT');
-                      setDuplicateNamePrompt(null);
-                    }}
+                    onClick={() => setAddModalTab('IMPORT')}
                     className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
                       addModalTab === 'IMPORT'
                         ? 'bg-sky-500 text-slate-950'
@@ -1004,10 +1408,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setAddModalTab('CREATE');
-                      setDuplicateNamePrompt(null);
-                    }}
+                    onClick={() => setAddModalTab('CREATE')}
                     className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
                       addModalTab === 'CREATE'
                         ? 'bg-emerald-500 text-slate-950'
@@ -1055,8 +1456,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                                     {cand.name}
                                   </div>
                                   <div className="text-[11px] text-slate-400">
-                                    {shortRoleBadge(cand.role)} •{' '}
-                                    {cand.bowlingStyle ?? 'RM'}
+                                    {cand.role} • {cand.bowlingStyle ?? 'RM'}
                                   </div>
                                 </div>
                               </div>
@@ -1092,71 +1492,33 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                       required
                       placeholder="e.g., Yashasvi Jaiswal"
                       value={newName}
-                      onChange={(e) => {
-                        setNewName(e.target.value);
-                        setDuplicateNamePrompt(null);
-                      }}
+                      onChange={(e) => setNewName(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
                     />
                   </div>
 
-                  {duplicateNamePrompt?.alreadyInCurrent && (
-                    <div className="bg-amber-500/15 border border-amber-400/50 text-amber-200 rounded-xl p-3 text-xs font-semibold">
-                      <strong>{newName.trim()}</strong> is already in the{' '}
-                      {isFranchiseTeam
-                        ? `${activeTeam.name} squad`
-                        : `${selectedFormat} squad`}
-                      .
-                    </div>
-                  )}
-
-                  {duplicateNamePrompt?.existingInOtherFormat && (
-                    <div className="bg-sky-500/15 border border-sky-400/50 text-sky-200 rounded-xl p-3 space-y-2.5 text-xs">
-                      <div>
-                        <strong>
-                          {duplicateNamePrompt.existingInOtherFormat.name}
-                        </strong>{' '}
-                        is already in{' '}
-                        <strong>{duplicateNamePrompt.otherFormatsText}</strong>,
-                        not in <strong>{selectedFormat}</strong>. Add them into{' '}
-                        <strong>{selectedFormat}</strong> now?
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={handleConfirmAddExistingToCurrentFormat}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer"
-                        >
-                          Yes, Add to {selectedFormat}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDuplicateNamePrompt(null)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 font-semibold text-xs cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
-                        Role
+                        Primary Role
                       </label>
                       <select
                         value={newRole}
                         onChange={(e) =>
-                          setNewRole(e.target.value as PlayerRole)
+                          setNewRole(e.target.value as Player['role'])
                         }
                         className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
                       >
-                        {PLAYER_ROLES.map((r) => (
-                          <option key={r.value} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
+                        <option value="BATTER">Batter</option>
+                        <option value="WICKETKEEPER">Wicketkeeper</option>
+                        <option value="BATTING_ALL_ROUNDER">
+                          Batting All-Rounder
+                        </option>
+                        <option value="ALL_ROUNDER">All-Rounder</option>
+                        <option value="BOWLING_ALL_ROUNDER">
+                          Bowling All-Rounder
+                        </option>
+                        <option value="BOWLER">Bowler</option>
                       </select>
                     </div>
 
@@ -1305,7 +1667,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-3">
             <span className="text-xs font-bold text-slate-300">
-              Roster Stat Columns:{' '}
+              Total Players: <strong className="text-white">{activeFormatSquad.length}</strong> • Roster Stat Columns:{' '}
               <strong className="text-emerald-400">
                 {franchiseStatScope === 'LEAGUE_ONLY'
                   ? `${activeLeague} Stats Only`
@@ -1354,7 +1716,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Captain --</option>
               {activeFormatSquad.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({shortRoleBadge(p.role)})
+                  {p.name} ({getShortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -1376,7 +1738,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Vice-Captain --</option>
               {activeFormatSquad.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({shortRoleBadge(p.role)})
+                  {p.name} ({getShortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -1398,7 +1760,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Wicketkeeper --</option>
               {keeperDropdownPool.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({shortRoleBadge(p.role)})
+                  {p.name} ({getShortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -1413,7 +1775,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                 : `${selectedFormat} Roster (${activeFormatSquad.length} Players)`}
             </span>
             <span className="text-[11px] text-slate-400">
-              Click any player for detailed career stats
+              Separated by role • Click any player for stats
             </span>
           </div>
 
@@ -1432,144 +1794,172 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {activeFormatSquad.map((p) => {
-                  const isCap = p.id === activeLeadership.captainId;
-                  const isVc = p.id === activeLeadership.viceCaptainId;
-                  const isWk = p.id === activeLeadership.wicketkeeperId;
-
-                  const bucket = isFranchiseTeam
-                    ? franchiseStatScope === 'LEAGUE_ONLY' && activeLeague
-                      ? p.leagueStats?.[activeLeague]
-                      : {
-                          matches: p.totalMatches ?? 0,
-                          batting: p.batting,
-                          bowling: p.bowling,
-                        }
-                    : p.formatStats?.[selectedFormat];
-
-                  const bat = bucket?.batting ?? createEmptyBattingStats();
-                  const bowl = bucket?.bowling ?? createEmptyBowlingStats();
-                  const matCount = bucket?.matches ?? 0;
-
-                  const estInn =
-                    bat.balls > 0 || bat.runs > 0 || bat.notOuts > 0
-                      ? Math.max(bat.notOuts, matCount)
-                      : 0;
-                  const dism = Math.max(0, estInn - bat.notOuts);
-                  const avg =
-                    dism > 0
-                      ? (bat.runs / dism).toFixed(1)
-                      : bat.runs > 0
-                      ? bat.runs.toFixed(1)
-                      : '-';
-                  const sr =
-                    bat.balls > 0
-                      ? ((bat.runs / bat.balls) * 100).toFixed(1)
-                      : '-';
-                  const trueOv = bowl.ballsBowled / 6;
-                  const econ =
-                    trueOv > 0
-                      ? (bowl.runsConceded / trueOv).toFixed(2)
-                      : '-';
-
-                  return (
+                {groupedSquadSections.map((section) => (
+                  <>
                     <tr
-                      key={p.id}
-                      onClick={() => {
-                        setStatsModalPlayerId(p.id);
-                        if (isFranchiseTeam) {
-                          const wantFull = franchiseStatScope === 'ALL_TIME';
-                          setShowFullIntlInFranchiseModal(wantFull);
-                          setStatsModalTab(
-                            wantFull
-                              ? 'ALL'
-                              : isIplTeam
-                              ? 'IPL_ONLY'
-                              : 'BBL_ONLY'
-                          );
-                        } else {
-                          const mapFmt: Record<MatchFormat, StatsModalTab> = {
-                            T20: 'T20I',
-                            ODI: 'ODI',
-                            TEST: 'TEST',
-                          };
-                          setStatsModalTab(mapFmt[selectedFormat]);
-                        }
-                      }}
-                      className="hover:bg-slate-800/60 cursor-pointer transition"
+                      key={`sec_${section.role}`}
+                      className={`border-y ${section.headerClass}`}
                     >
-                      <td className="py-2.5 px-4">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-slate-100">
-                            {p.name}
+                      <td
+                        colSpan={8}
+                        className="py-2 px-4 text-[11px] uppercase tracking-wider font-extrabold"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span>{section.title}</span>
+                          <span className="font-mono text-[10px] opacity-90">
+                            {section.members.length}{' '}
+                            {section.members.length === 1
+                              ? 'player'
+                              : 'players'}
                           </span>
-                          {p.isOverseas && (
-                            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
-                              ✈ OS
-                            </span>
-                          )}
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
-                            {shortRoleBadge(p.role)}
-                            {p.bowlingStyle ? ` • ${p.bowlingStyle}` : ''}
-                          </span>
-                          {isCap && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[10px] font-bold">
-                              C
-                            </span>
-                          )}
-                          {isVc && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 border border-amber-500/30 text-[10px] font-bold">
-                              VC
-                            </span>
-                          )}
-                          {isWk && (
-                            <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
-                              🧤
-                            </span>
-                          )}
                         </div>
                       </td>
-                      <td className="py-2.5 px-2 text-right text-slate-400">
-                        {matCount}
-                      </td>
-                      <td className="py-2.5 px-2 text-right font-bold text-emerald-400">
-                        {bat.runs}
-                      </td>
-                      <td className="py-2.5 px-2 text-right text-slate-300">
-                        {avg}
-                      </td>
-                      <td className="py-2.5 px-2 text-right text-slate-300">
-                        {sr}
-                      </td>
-                      <td className="py-2.5 px-2 text-right font-bold text-sky-400">
-                        {bowl.wickets}
-                      </td>
-                      <td className="py-2.5 px-2 text-right text-slate-300">
-                        {econ}
-                      </td>
-                      <td
-                        className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditPlayer(p)}
-                          className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 text-[11px] font-semibold cursor-pointer"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveFromSquad(p)}
-                          disabled={activeFormatSquad.length <= 11}
-                          className="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 disabled:opacity-30 text-rose-300 text-[11px] font-semibold cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      </td>
                     </tr>
-                  );
-                })}
+
+                    {section.members.map((p) => {
+                      const isCap = p.id === activeLeadership.captainId;
+                      const isVc = p.id === activeLeadership.viceCaptainId;
+                      const isWk = p.id === activeLeadership.wicketkeeperId;
+
+                      const bucket = isFranchiseTeam
+                        ? franchiseStatScope === 'LEAGUE_ONLY' && activeLeague
+                          ? p.leagueStats?.[activeLeague]
+                          : {
+                              matches: p.totalMatches ?? 0,
+                              batting: p.batting,
+                              bowling: p.bowling,
+                            }
+                        : p.formatStats?.[selectedFormat];
+
+                      const bat = bucket?.batting ?? createEmptyBattingStats();
+                      const bowl = bucket?.bowling ?? createEmptyBowlingStats();
+                      const matCount = bucket?.matches ?? 0;
+
+                      const estInn =
+                        bat.balls > 0 || bat.runs > 0 || bat.notOuts > 0
+                          ? Math.max(bat.notOuts, matCount)
+                          : 0;
+                      const dism = Math.max(0, estInn - bat.notOuts);
+                      const avg =
+                        dism > 0
+                          ? (bat.runs / dism).toFixed(1)
+                          : bat.runs > 0
+                          ? bat.runs.toFixed(1)
+                          : '-';
+                      const sr =
+                        bat.balls > 0
+                          ? ((bat.runs / bat.balls) * 100).toFixed(1)
+                          : '-';
+                      const trueOv = bowl.ballsBowled / 6;
+                      const econ =
+                        trueOv > 0
+                          ? (bowl.runsConceded / trueOv).toFixed(2)
+                          : '-';
+
+                      return (
+                        <tr
+                          key={p.id}
+                          onClick={() => {
+                            setStatsModalPlayerId(p.id);
+                            if (isFranchiseTeam) {
+                              const wantFull =
+                                franchiseStatScope === 'ALL_TIME';
+                              setShowFullIntlInFranchiseModal(wantFull);
+                              setStatsModalTab(
+                                wantFull
+                                  ? 'ALL'
+                                  : isIplTeam
+                                  ? 'IPL_ONLY'
+                                  : 'BBL_ONLY'
+                              );
+                            } else {
+                              const mapFmt: Record<MatchFormat, StatsModalTab> =
+                                {
+                                  T20: 'T20I',
+                                  ODI: 'ODI',
+                                  TEST: 'TEST',
+                                };
+                              setStatsModalTab(mapFmt[selectedFormat]);
+                            }
+                          }}
+                          className="hover:bg-slate-800/60 cursor-pointer transition"
+                        >
+                          <td className="py-2.5 px-4">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-slate-100">
+                                {p.name}
+                              </span>
+                              {p.isOverseas && (
+                                <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
+                                  ✈ OS
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold ${section.pillClass}`}
+                              >
+                                {section.badge}
+                                {p.bowlingStyle ? ` • ${p.bowlingStyle}` : ''}
+                              </span>
+                              {isCap && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[10px] font-bold">
+                                  C
+                                </span>
+                              )}
+                              {isVc && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 border border-amber-500/30 text-[10px] font-bold">
+                                  VC
+                                </span>
+                              )}
+                              {isWk && (
+                                <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
+                                  🧤
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-400">
+                            {matCount}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-bold text-emerald-400">
+                            {bat.runs}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-300">
+                            {avg}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-300">
+                            {sr}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-bold text-sky-400">
+                            {bowl.wickets}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-300">
+                            {econ}
+                          </td>
+                          <td
+                            className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditPlayer(p)}
+                              className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFromSquad(p)}
+                              disabled={activeFormatSquad.length <= 11}
+                              className="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 disabled:opacity-30 text-rose-300 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </>
+                ))}
               </tbody>
             </table>
           </div>
@@ -1587,6 +1977,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
         onChange={handleRestoreFile}
         className="hidden"
       />
+      {renderSquadJsonModal()}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -1597,6 +1988,16 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSquadJsonError(null);
+              setShowSquadJsonModal(true);
+            }}
+            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-xs font-bold text-amber-300 cursor-pointer"
+          >
+            📥 Import Squad JSON
+          </button>
           <button
             type="button"
             onClick={handleExportBackup}

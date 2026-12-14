@@ -1,7 +1,40 @@
 To Do :
+- there is a bug in creating a billateral series,
+  and adding them into WTC, once I start playing the 
+  match in billateral series tab, it is not getting 
+  synced in WTC, in billateral series tab the match
+  is completed, while in WTC tab the match is still
+  active and not yet being played.
+  The bug is whenever a billateral series is added
+  to WTC, it is not attaching the existing bilalteral
+  series to WTC, instead it is creating a duplicate
+  and attaching it to WTC.
 
+
+- change 'Event Squads' to just 'Squad'
+- instead of database.ts having all the hard coded value, instead
+  generate like a export json of all exisitng players, in case
+  if I want the data, I will import the players with the json file
+- implement player strenght - so that strong teams, have higher
+  winning chance over weak teams
+-
 
 Rough : 
+
+Commit 11 : 
+Features : 
+- in squads, sort the players by their position : 
+  batter, keeper, batting allrounder, allrounder, bowling allrounder, bowler
+- for individual series/tournament, add the option to select a sqaud 
+  before series/tournament, only players from that squad could be rotated.
+- connect the player from BBL to international (if the names are equal,
+   and the player is already present in any league like IPL, or BBL)
+- implement follow on in test matches
+- when hosting a tournament, where there is groups involved,
+  it should be editable based on my choice, to form the groups.
+  And also, there should be an option to reset (to initial)
+  or randomize groups
+
 
 Commit 10 :
 Fix : 

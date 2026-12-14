@@ -1,0 +1,1722 @@
+[
+  {
+    "teamId": "team_ind",
+    "teamName": "India",
+    "shortName": "IND",
+    "format": "T20",
+    "captain": "Suryakumar Yadav",
+    "viceCaptain": "Axar Patel",
+    "wicketkeeper": "Sanju Samson",
+    "players": [
+      {
+        "name": "Suryakumar Yadav",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Abhishek Sharma",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Tilak Varma",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Sanju Samson",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Ishan Kishan",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Rinku Singh",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Hardik Pandya",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Shivam Dube",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Axar Patel",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Washington Sundar",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Jasprit Bumrah",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Arshdeep Singh",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Mohammed Siraj",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Kuldeep Yadav",
+        "role": "BOWLER",
+        "bowlingStyle": "LWS"
+      },
+      {
+        "name": "Varun Chakaravarthy",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      }
+    ]
+  },
+  {
+    "teamId": "team_pak",
+    "teamName": "Pakistan",
+    "shortName": "PAK",
+    "format": "T20",
+    "captain": "Salman Ali Agha",
+    "viceCaptain": "Shadab Khan",
+    "wicketkeeper": "Usman Khan",
+    "players": [
+      {
+        "name": "Babar Azam",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Fakhar Zaman",
+        "role": "BATTER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Saim Ayub",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Sahibzada Farhan",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Usman Khan",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Khawaja Nafay",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Salman Ali Agha",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Shadab Khan",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Mohammad Nawaz",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Faheem Ashraf",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Shaheen Shah Afridi",
+        "role": "BOWLER",
+        "bowlingStyle": "LF"
+      },
+      {
+        "name": "Naseem Shah",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Abrar Ahmed",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Salman Mirza",
+        "role": "BOWLER",
+        "bowlingStyle": "LM"
+      },
+      {
+        "name": "Usman Tariq",
+        "role": "BOWLER",
+        "bowlingStyle": "OB"
+      }
+    ]
+  },
+  {
+    "teamId": "team_usa",
+    "teamName": "United States",
+    "shortName": "USA",
+    "format": "T20",
+    "captain": "Monank Patel",
+    "viceCaptain": "Harmeet Singh",
+    "wicketkeeper": "Monank Patel",
+    "players": [
+      {
+        "name": "Monank Patel",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Andries Gous",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Shayan Jahangir",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Saiteja Mukkamalla",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Sanjay Krishnamurthi",
+        "role": "BATTER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Milind Kumar",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Shehan Jayasuriya",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Shubham Ranjane",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Harmeet Singh",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Shadley van Schalkwyk",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Mohammad Mohsin",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Saurabh Netravalkar",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Ali Khan",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Nosthush Kenjige",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Ehsan Adil",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_ned",
+    "teamName": "Netherlands",
+    "shortName": "NED",
+    "format": "T20",
+    "captain": "Scott Edwards",
+    "viceCaptain": "Bas de Leede",
+    "wicketkeeper": "Scott Edwards",
+    "players": [
+      {
+        "name": "Scott Edwards",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Noah Croes",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Max O'Dowd",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Michael Levitt",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Colin Ackermann",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Zach Lion-Cachet",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Bas de Leede",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Saqib Zulfiqar",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Logan van Beek",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Roelof van der Merwe",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Aryan Dutt",
+        "role": "BOWLER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Paul van Meekeren",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Fred Klaassen",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Timm van der Gugten",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Kyle Klein",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_nam",
+    "teamName": "Namibia",
+    "shortName": "NAM",
+    "format": "T20",
+    "captain": "Gerhard Erasmus",
+    "viceCaptain": "JJ Smit",
+    "wicketkeeper": "Zane Green",
+    "players": [
+      {
+        "name": "Gerhard Erasmus",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Zane Green",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Louren Steenkamp",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Malan Kruger",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Dylan Leicher",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Jan Nicol Loftie-Eaton",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "JC Balt",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Alex Volschenk",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "JJ Smit",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Jan Frylinck",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Ruben Trumpelmann",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LF"
+      },
+      {
+        "name": "Bernard Scholtz",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Jack Brassell",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Willem Myburgh",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Max Heingo",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_aus",
+    "teamName": "Australia",
+    "shortName": "AUS",
+    "format": "T20",
+    "captain": "Mitchell Marsh",
+    "viceCaptain": "Travis Head",
+    "wicketkeeper": "Josh Inglis",
+    "players": [
+      {
+        "name": "Travis Head",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Mitchell Marsh",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Steve Smith",
+        "role": "BATTER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Tim David",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Matthew Renshaw",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Josh Inglis",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Cameron Green",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Glenn Maxwell",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Marcus Stoinis",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Cooper Connolly",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Ben Dwarshuis",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Nathan Ellis",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Xavier Bartlett",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Adam Zampa",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Matthew Kuhnemann",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      }
+    ]
+  },
+  {
+    "teamId": "team_sl",
+    "teamName": "Sri Lanka",
+    "shortName": "SL",
+    "format": "T20",
+    "captain": "Dasun Shanaka",
+    "viceCaptain": "Charith Asalanka",
+    "wicketkeeper": "Kusal Mendis",
+    "players": [
+      {
+        "name": "Pathum Nissanka",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Kusal Mendis",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Kusal Perera",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "LM"
+      },
+      {
+        "name": "Kamil Mishara",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Charith Asalanka",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Kamindu Mendis",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Pavan Rathnayake",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Janith Liyanage",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Dasun Shanaka",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Dunith Wellalage",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Dushan Hemantha",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Maheesh Theekshana",
+        "role": "BOWLER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Dushmantha Chameera",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Matheesha Pathirana",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Pramod Madushan",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_zim",
+    "teamName": "Zimbabwe",
+    "shortName": "ZIM",
+    "format": "T20",
+    "captain": "Sikandar Raza",
+    "viceCaptain": "Ryan Burl",
+    "wicketkeeper": "Clive Madande",
+    "players": [
+      {
+        "name": "Brian Bennett",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Tadiwanashe Marumani",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Clive Madande",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Dion Myers",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Ben Curran",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Tony Munyonga",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Tashinga Musekiwa",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Sikandar Raza",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Ryan Burl",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Bradley Evans",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Tinotenda Maposa",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Graeme Cremer",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Wellington Masakadza",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Blessing Muzarabani",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Richard Ngarava",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_ire",
+    "teamName": "Ireland",
+    "shortName": "IRE",
+    "format": "T20",
+    "captain": "Lorcan Tucker",
+    "viceCaptain": "Mark Adair",
+    "wicketkeeper": "Lorcan Tucker",
+    "players": [
+      {
+        "name": "Ross Adair",
+        "role": "BATTER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Harry Tector",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Tim Tector",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Ben Calitz",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Lorcan Tucker",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Sam Topping",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Curtis Campher",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Gareth Delany",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "George Dockrell",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Mark Adair",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Barry McCarthy",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Josh Little",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Craig Young",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Matthew Humphreys",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Ben White",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      }
+    ]
+  },
+  {
+    "teamId": "team_oma",
+    "teamName": "Oman",
+    "shortName": "OMA",
+    "format": "T20",
+    "captain": "Jatinder Singh",
+    "viceCaptain": "Aamir Kaleem",
+    "wicketkeeper": "Vinayak Shukla",
+    "players": [
+      {
+        "name": "Jatinder Singh",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Vinayak Shukla",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Hammad Mirza",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Ashish Odedara",
+        "role": "BATTER",
+        "bowlingStyle": "LWS"
+      },
+      {
+        "name": "Karan Sonavale",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Aamir Kaleem",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Mohammad Nadeem",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Wasim Ali",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Jiten Ramanandi",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LM"
+      },
+      {
+        "name": "Sufyan Mehmood",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Shakeel Ahmad",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Shah Faisal",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Nadeem Khan",
+        "role": "BOWLER",
+        "bowlingStyle": "LWS"
+      },
+      {
+        "name": "Jay Odedra",
+        "role": "BOWLER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Shafiq Jan",
+        "role": "BOWLER",
+        "bowlingStyle": "RM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_eng",
+    "teamName": "England",
+    "shortName": "ENG",
+    "format": "T20",
+    "captain": "Harry Brook",
+    "viceCaptain": "Jos Buttler",
+    "wicketkeeper": "Jos Buttler",
+    "players": [
+      {
+        "name": "Harry Brook",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Ben Duckett",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Tom Banton",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Jos Buttler",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Phil Salt",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Jacob Bethell",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Will Jacks",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Sam Curran",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Liam Dawson",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Jamie Overton",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Rehan Ahmed",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Jofra Archer",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Adil Rashid",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Luke Wood",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Josh Tongue",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      }
+    ]
+  },
+  {
+    "teamId": "team_wi",
+    "teamName": "West Indies",
+    "shortName": "WI",
+    "format": "T20",
+    "captain": "Shai Hope",
+    "viceCaptain": "Rovman Powell",
+    "wicketkeeper": "Shai Hope",
+    "players": [
+      {
+        "name": "Shai Hope",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Johnson Charles",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Brandon King",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Shimron Hetmyer",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Rovman Powell",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Sherfane Rutherford",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Quentin Sampson",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Roston Chase",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Jason Holder",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Romario Shepherd",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Matthew Forde",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Akeal Hosein",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Gudakesh Motie",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Shamar Joseph",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Jayden Seales",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_ita",
+    "teamName": "Italy",
+    "shortName": "ITA",
+    "format": "T20",
+    "captain": "Wayne Madsen",
+    "viceCaptain": "Harry Manenti",
+    "wicketkeeper": "Gian Piero Meade",
+    "players": [
+      {
+        "name": "Wayne Madsen",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Anthony Mosca",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Justin Mosca",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Marcus Campopiano",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Gian Piero Meade",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Syed Naqvi",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "JJ Smuts",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Harry Manenti",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Benjamin Manenti",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Grant Stewart",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Zain Ali",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Jaspreet Singh",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Thomas Draca",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Crishan Jorge Kalugamage",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Ali Hasan",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_nep",
+    "teamName": "Nepal",
+    "shortName": "NEP",
+    "format": "T20",
+    "captain": "Rohit Paudel",
+    "viceCaptain": "Dipendra Singh Airee",
+    "wicketkeeper": "Aasif Sheikh",
+    "players": [
+      {
+        "name": "Rohit Paudel",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Kushal Bhurtel",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Aasif Sheikh",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Lokesh Bam",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Sundeep Jora",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Aarif Sheikh",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Dipendra Singh Airee",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Gulshan Jha",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Basir Ahamad",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Karan KC",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Sompal Kami",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Sandeep Lamichhane",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Lalit Rajbanshi",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Nandan Yadav",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Sher Malla",
+        "role": "BOWLER",
+        "bowlingStyle": "OB"
+      }
+    ]
+  },
+  {
+    "teamId": "team_sco",
+    "teamName": "Scotland",
+    "shortName": "SCO",
+    "format": "T20",
+    "captain": "Richie Berrington",
+    "viceCaptain": "Matthew Cross",
+    "wicketkeeper": "Matthew Cross",
+    "players": [
+      {
+        "name": "Richie Berrington",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "George Munsey",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Michael Jones",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Tom Bruce",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Finlay McCreath",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Matthew Cross",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Brandon McMullen",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Michael Leask",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Chris Greaves",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Jack Jarvis",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Oliver Davidson",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Mark Watt",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Bradley Wheal",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Bradley Currie",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Zainullah Ihsan",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_afg",
+    "teamName": "Afghanistan",
+    "shortName": "AFG",
+    "format": "T20",
+    "captain": "Rashid Khan",
+    "viceCaptain": "Ibrahim Zadran",
+    "wicketkeeper": "Rahmanullah Gurbaz",
+    "players": [
+      {
+        "name": "Ibrahim Zadran",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Sediqullah Atal",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Darwish Rasooli",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Rahmanullah Gurbaz",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Mohammad Ishaq",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Shahidullah Kamal",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Azmatullah Omarzai",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Mohammad Nabi",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Gulbadin Naib",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Rashid Khan",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Noor Ahmad",
+        "role": "BOWLER",
+        "bowlingStyle": "LWS"
+      },
+      {
+        "name": "Mujeeb Ur Rahman",
+        "role": "BOWLER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Fazalhaq Farooqi",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Ziaur Rahman Sharifi",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Abdullah Ahmadzai",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_nz",
+    "teamName": "New Zealand",
+    "shortName": "NZ",
+    "format": "T20",
+    "captain": "Mitchell Santner",
+    "viceCaptain": "Daryl Mitchell",
+    "wicketkeeper": "Devon Conway",
+    "players": [
+      {
+        "name": "Finn Allen",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Mark Chapman",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Devon Conway",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Tim Seifert",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Daryl Mitchell",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Glenn Phillips",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Rachin Ravindra",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Michael Bracewell",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "James Neesham",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Mitchell Santner",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Kyle Jamieson",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Matt Henry",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Lockie Ferguson",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Jacob Duffy",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Ish Sodhi",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      }
+    ]
+  },
+  {
+    "teamId": "team_sa",
+    "teamName": "South Africa",
+    "shortName": "SA",
+    "format": "T20",
+    "captain": "Aiden Markram",
+    "viceCaptain": "Kagiso Rabada",
+    "wicketkeeper": "Quinton de Kock",
+    "players": [
+      {
+        "name": "Aiden Markram",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Dewald Brevis",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "David Miller",
+        "role": "BATTER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Jason Smith",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Quinton de Kock",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Ryan Rickelton",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Tristan Stubbs",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Marco Jansen",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "George Linde",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Corbin Bosch",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Kagiso Rabada",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Anrich Nortje",
+        "role": "BOWLER",
+        "bowlingStyle": "RF"
+      },
+      {
+        "name": "Lungi Ngidi",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Keshav Maharaj",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Kwena Maphaka",
+        "role": "BOWLER",
+        "bowlingStyle": "LF"
+      }
+    ]
+  },
+  {
+    "teamId": "team_can",
+    "teamName": "Canada",
+    "shortName": "CAN",
+    "format": "T20",
+    "captain": "Dilpreet Bajwa",
+    "viceCaptain": "Nicholas Kirton",
+    "wicketkeeper": "Shreyas Movva",
+    "players": [
+      {
+        "name": "Dilpreet Bajwa",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Nicholas Kirton",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Navneet Dhaliwal",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Ravinderpal Singh",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Yuvraj Samra",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Shreyas Movva",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Kanwarpal Tathgur",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Harsh Thaker",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Ajayveer Hundal",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Saad Bin Zafar",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Dilon Heyliger",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Shivam Sharma",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Kaleem Sana",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Ansh Patel",
+        "role": "BOWLER",
+        "bowlingStyle": "LWS"
+      },
+      {
+        "name": "Jaskaran Singh",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      }
+    ]
+  },
+  {
+    "teamId": "team_uae",
+    "teamName": "United Arab Emirates",
+    "shortName": "UAE",
+    "format": "T20",
+    "captain": "Muhammad Waseem",
+    "viceCaptain": "Alishan Sharafu",
+    "wicketkeeper": "Aryansh Sharma",
+    "players": [
+      {
+        "name": "Muhammad Waseem",
+        "role": "BATTING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Alishan Sharafu",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Mayank Kumar",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Sohaib Khan",
+        "role": "BATTER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Aryansh Sharma",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Haider Shah",
+        "role": "WICKETKEEPER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Dhruv Parashar",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "OB"
+      },
+      {
+        "name": "Harshit Kaushik",
+        "role": "ALL_ROUNDER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Muhammad Arfan",
+        "role": "BOWLING_ALL_ROUNDER",
+        "bowlingStyle": "RM"
+      },
+      {
+        "name": "Junaid Siddique",
+        "role": "BOWLER",
+        "bowlingStyle": "RFM"
+      },
+      {
+        "name": "Muhammad Jawadullah",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Rohid Khan",
+        "role": "BOWLER",
+        "bowlingStyle": "LFM"
+      },
+      {
+        "name": "Haider Ali",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      },
+      {
+        "name": "Muhammad Farooq",
+        "role": "BOWLER",
+        "bowlingStyle": "LB"
+      },
+      {
+        "name": "Simranjeet Singh",
+        "role": "BOWLER",
+        "bowlingStyle": "SLA"
+      }
+    ]
+  }
+]

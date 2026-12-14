@@ -101,7 +101,9 @@ export function MatchSetup({
   );
 
   const [showAllMatchForm, setShowAllMatchForm] = useState<boolean>(false);
-  const [inspectedBenchPlayerId, setInspectedBenchPlayerId] = useState<string | null>(null);
+  const [inspectedBenchPlayerId, setInspectedBenchPlayerId] = useState<
+    string | null
+  >(null);
 
   const [tossSummary, setTossSummary] = useState<string | null>(null);
   const [isFlippingToss, setIsFlippingToss] = useState(false);
@@ -120,10 +122,14 @@ export function MatchSetup({
 
   const skipNextResetRef = useRef(false);
 
-  const [selectedActionPlayerA, setSelectedActionPlayerA] = useState<string | null>(null);
+  const [selectedActionPlayerA, setSelectedActionPlayerA] = useState<
+    string | null
+  >(null);
   const [swapSourceA, setSwapSourceA] = useState<string | null>(null);
 
-  const [selectedActionPlayerB, setSelectedActionPlayerB] = useState<string | null>(null);
+  const [selectedActionPlayerB, setSelectedActionPlayerB] = useState<
+    string | null
+  >(null);
   const [swapSourceB, setSwapSourceB] = useState<string | null>(null);
 
   const [superOverMode, setSuperOverMode] = useState<
@@ -165,21 +171,33 @@ export function MatchSetup({
 
   const squadA = useMemo(() => {
     const all = players.filter((p) => p.teamId === teamAId);
+    const restrictedIds = fixtureContext?.tournament.squadByTeamId?.[teamAId];
+    if (restrictedIds && restrictedIds.length >= 11) {
+      const idSet = new Set(restrictedIds);
+      const restricted = all.filter((p) => idSet.has(p.id));
+      if (restricted.length >= 11) return restricted;
+    }
     if (isTeamAIpl || isTeamABbl) return all;
     const fmtFiltered = all.filter(
       (p) => !p.formats || p.formats.includes(format)
     );
     return fmtFiltered.length >= 11 ? fmtFiltered : all;
-  }, [players, teamAId, isTeamAIpl, isTeamABbl, format]);
+  }, [players, teamAId, fixtureContext, isTeamAIpl, isTeamABbl, format]);
 
   const squadB = useMemo(() => {
     const all = players.filter((p) => p.teamId === teamBId);
+    const restrictedIds = fixtureContext?.tournament.squadByTeamId?.[teamBId];
+    if (restrictedIds && restrictedIds.length >= 11) {
+      const idSet = new Set(restrictedIds);
+      const restricted = all.filter((p) => idSet.has(p.id));
+      if (restricted.length >= 11) return restricted;
+    }
     if (isTeamBIpl || isTeamBBbl) return all;
     const fmtFiltered = all.filter(
       (p) => !p.formats || p.formats.includes(format)
     );
     return fmtFiltered.length >= 11 ? fmtFiltered : all;
-  }, [players, teamBId, isTeamBIpl, isTeamBBbl, format]);
+  }, [players, teamBId, fixtureContext, isTeamBIpl, isTeamBBbl, format]);
 
   const playerFormMap = useMemo(() => {
     const map = new Map<string, PlayerMatchPerformance[]>();
@@ -345,10 +363,7 @@ export function MatchSetup({
     const fallbackBowlers =
       bowlers.length >= 2
         ? bowlers
-        : [
-            ...bowlers,
-            ...defaultXI.filter((p) => p.role === 'ALL_ROUNDER'),
-          ];
+        : [...bowlers, ...defaultXI.filter((p) => p.role === 'ALL_ROUNDER')];
     const b1 =
       fallbackBowlers[0]?.id ?? defaultXI[defaultXI.length - 1]?.id ?? '';
     const b2 =
@@ -382,7 +397,7 @@ export function MatchSetup({
     setKeeperA(wk);
     setSelectedActionPlayerA(null);
     setSwapSourceA(null);
-  }, [teamAId, format, players.length]);
+  }, [teamAId, format, players.length, squadA]);
 
   useEffect(() => {
     if (skipNextResetRef.current) {
@@ -402,7 +417,7 @@ export function MatchSetup({
     setKeeperB(wk);
     setSelectedActionPlayerB(null);
     setSwapSourceB(null);
-  }, [teamBId, format, players.length]);
+  }, [teamBId, format, players.length, squadB]);
 
   const swapBothSidesPreservingXIs = () => {
     skipNextResetRef.current = true;
@@ -1158,7 +1173,11 @@ export function MatchSetup({
                         p.isOverseas
                           ? 'bg-sky-950/40 border-sky-800/70 text-sky-200'
                           : 'bg-slate-950 border-slate-800 text-slate-300'
-                      } ${isBenchFormShown && history.length > 0 ? 'w-full p-2' : ''}`}
+                      } ${
+                        isBenchFormShown && history.length > 0
+                          ? 'w-full p-2'
+                          : ''
+                      }`}
                     >
                       <div className="flex items-center">
                         <button
@@ -1193,20 +1212,24 @@ export function MatchSetup({
                           </span>
                         </button>
 
-                        {isFixtureMode && history.length > 0 && !showAllMatchForm && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setInspectedBenchPlayerId(
-                                inspectedBenchPlayerId === p.id ? null : p.id
-                              )
-                            }
-                            className="px-2 py-1 mr-1 rounded bg-slate-800/90 hover:bg-slate-700 text-[10px] text-purple-300 font-semibold cursor-pointer"
-                            title="View previous match performances"
-                          >
-                            {inspectedBenchPlayerId === p.id ? 'Hide' : 'Form'}
-                          </button>
-                        )}
+                        {isFixtureMode &&
+                          history.length > 0 &&
+                          !showAllMatchForm && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInspectedBenchPlayerId(
+                                  inspectedBenchPlayerId === p.id ? null : p.id
+                                )
+                              }
+                              className="px-2 py-1 mr-1 rounded bg-slate-800/90 hover:bg-slate-700 text-[10px] text-purple-300 font-semibold cursor-pointer"
+                              title="View previous match performances"
+                            >
+                              {inspectedBenchPlayerId === p.id
+                                ? 'Hide'
+                                : 'Form'}
+                            </button>
+                          )}
                       </div>
 
                       {isBenchFormShown && history.length > 0 && (
