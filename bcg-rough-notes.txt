@@ -1,4 +1,10 @@
 To Do :
+- t20 matches are played slowly with more wickets, need to resolve that (like 120/5, 130/3, etc)
+
+Rough : 
+
+Commit 12 : 
+Fixes : 
 - there is a bug in creating a billateral series,
   and adding them into WTC, once I start playing the 
   match in billateral series tab, it is not getting 
@@ -9,17 +15,28 @@ To Do :
   to WTC, it is not attaching the existing bilalteral
   series to WTC, instead it is creating a duplicate
   and attaching it to WTC.
-
-
+- how is the man of the match even being selected? Please clearly list out the points for that.
+- similar to 2 batsmans, in live match the current bowler, and 
+ the bowler who bowled previous over should be shown in 'Live Match' tab
+-during wicket announcement like this : 
+ 1.5 Logan van Beek to Saim Ayub: WICKET! (c Max O'Dowd b Logan van Beek)
+ also include the runs and balls like 20(13)(2x4,1x6)
+-test matches are having a major bug, only 3 innings are being
+ played, the 4th innings is not at all being played.Pls fix it.
+-for every completed match add a 'Replay Match' button, this is 
+ because in important tournaments like WTC, the matches held is having
+ major bug, like 4th innings not at all being played, and match gets 
+ over and points table are updated, so please add this feature.
+ When the match gets replayed, the stats and points table should be adjusted
+ accordingly.
 - change 'Event Squads' to just 'Squad'
 - instead of database.ts having all the hard coded value, instead
   generate like a export json of all exisitng players, in case
   if I want the data, I will import the players with the json file
 - implement player strenght - so that strong teams, have higher
-  winning chance over weak teams
--
-
-Rough : 
+  winning chance over weak teams (like multipliers, when team)
+- wide is not working properly , I think, 1wd is giving 1 run
+  instead of 2. 1wd means wide(1 run from extra) + 1 run (ran by batter)
 
 Commit 11 : 
 Features : 

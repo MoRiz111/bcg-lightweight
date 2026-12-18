@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
-import { playFirstInnings, stopSimulation } from '../engine/matchEngine';
+import {
+  playFirstInnings,
+  replayMatch,
+  stopSimulation,
+} from '../engine/matchEngine';
 import {
   addWtcBilateralSeries,
   createTournament,
@@ -76,14 +80,12 @@ export function TournamentView({
   const [matchFormat, setMatchFormat] = useState<MatchFormat>('T20');
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
 
-  // Per-creation squad customization state
   const [showCreationSquadEditor, setShowCreationSquadEditor] = useState(false);
   const [draftSquadTeamId, setDraftSquadTeamId] = useState<string>('');
   const [draftSquadByTeamId, setDraftSquadByTeamId] = useState<
     Record<string, string[]>
   >({});
 
-  // Active tournament squad & group editor state
   const [editingActiveSquadTeamId, setEditingActiveSquadTeamId] = useState<
     string | null
   >(null);
@@ -305,10 +307,7 @@ export function TournamentView({
     }
   }, [isBilateralMode, activePreset?.formatType, eligibleTeams.length]);
 
-  const getFullRosterForTeam = (
-    tid: string,
-    fmt: MatchFormat
-  ) => {
+  const getFullRosterForTeam = (tid: string, fmt: MatchFormat) => {
     const tObj = teamsMap[tid];
     const all = players.filter((p) => p.teamId === tid);
     const isFranchise =
@@ -430,6 +429,14 @@ export function TournamentView({
       return;
     }
     setSetupFixtureId(fixtureId);
+  };
+
+  const handleReplayFixtureMatch = async (matchId: string) => {
+    const ok = window.confirm(
+      'Replay this completed match? Stats and standings impact from this match will be rolled back and recalculated.'
+    );
+    if (!ok) return;
+    await replayMatch(matchId);
   };
 
   const handleInstantSim = async (fixtureId: string) => {
@@ -818,23 +825,37 @@ export function TournamentView({
                       onClick={(e) => e.stopPropagation()}
                     >
                       {fix.status === 'COMPLETED' ? (
-                        fix.matchId ? (
-                          <button
-                            onClick={() =>
-                              onViewMatchScorecard(
-                                fix.matchId!,
-                                seriesItem.parentTournamentId ?? seriesItem.id
-                              )
-                            }
-                            className="px-3.5 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
-                          >
-                            View Scorecard →
-                          </button>
-                        ) : (
-                          <span className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">
-                            Completed
-                          </span>
-                        )
+                        <>
+                          {fix.matchId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleReplayFixtureMatch(fix.matchId!)
+                              }
+                              className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-bold cursor-pointer"
+                            >
+                              🔄 Replay Match
+                            </button>
+                          )}
+                          {fix.matchId ? (
+                            <button
+                              onClick={() =>
+                                onViewMatchScorecard(
+                                  fix.matchId!,
+                                  seriesItem.parentTournamentId ??
+                                    seriesItem.id
+                                )
+                              }
+                              className="px-3.5 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
+                            >
+                              View Scorecard →
+                            </button>
+                          ) : (
+                            <span className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">
+                              Completed
+                            </span>
+                          )}
+                        </>
                       ) : seriesItem.parentTournamentId ? (
                         <>
                           <button
@@ -1087,7 +1108,7 @@ export function TournamentView({
               <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-sky-300">
-                    Series Squads (Min 11 Players Each)
+                    Squads (Min 11 Players Each)
                   </span>
                   <button
                     type="button"
@@ -1099,7 +1120,7 @@ export function TournamentView({
                   >
                     {showCreationSquadEditor
                       ? 'Hide Squad Picker'
-                      : 'Customize Series Squads'}
+                      : 'Customize Squad'}
                   </button>
                 </div>
 
@@ -1176,7 +1197,7 @@ export function TournamentView({
                 {bilateralTeamA === bilateralTeamB
                   ? 'Select Two Different Teams'
                   : !allDraftSquadsValid
-                  ? 'Each Series Squad Must Have At Least 11 Players'
+                  ? 'Each Squad Must Have At Least 11 Players'
                   : `Start ${bilateralLength}-Match ${matchFormat} Bilateral Series →`}
               </button>
             </>
@@ -1307,7 +1328,7 @@ export function TournamentView({
                 <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-sky-300">
-                      Tournament Squads Per Team (Min 11 Players Each)
+                      Squad Per Team (Min 11 Players Each)
                     </span>
                     <button
                       type="button"
@@ -1321,7 +1342,7 @@ export function TournamentView({
                     >
                       {showCreationSquadEditor
                         ? 'Hide Squad Picker'
-                        : 'Customize Team Squads'}
+                        : 'Customize Squad'}
                     </button>
                   </div>
 
@@ -1414,7 +1435,6 @@ export function TournamentView({
     );
   }
 
-  // ================= ACTIVE TOURNAMENT DASHBOARD =================
   if (activeTournament) {
     const isBilateral = activeTournament.formatType === 'BILATERAL';
     const isWtc = activeTournament.formatType === 'WTC';
@@ -1676,10 +1696,10 @@ export function TournamentView({
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-base font-extrabold text-white">
-                    {teamsMap[editingActiveSquadTeamId]?.name} — Series/Tournament Squad
+                    {teamsMap[editingActiveSquadTeamId]?.name} — Squad
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Select at least 11 players available for this event
+                    Select at least 11 players available for this squad
                   </p>
                 </div>
                 <button
@@ -1910,9 +1930,7 @@ export function TournamentView({
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-slate-300">
-              Event Squads:
-            </span>
+            <span className="text-xs font-bold text-slate-300">Squad:</span>
             <div className="flex flex-wrap gap-1.5">
               {(activeTournament.teamIds ?? []).map((tid) => {
                 const tObj = teamsMap[tid];
@@ -2517,23 +2535,36 @@ export function TournamentView({
                             )}
 
                             {fix.status === 'COMPLETED' ? (
-                              fix.matchId ? (
-                                <button
-                                  onClick={() =>
-                                    onViewMatchScorecard(
-                                      fix.matchId!,
-                                      activeTournament.id
-                                    )
-                                  }
-                                  className="px-3.5 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
-                                >
-                                  View Scorecard →
-                                </button>
-                              ) : (
-                                <span className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">
-                                  Completed
-                                </span>
-                              )
+                              <>
+                                {fix.matchId && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleReplayFixtureMatch(fix.matchId!)
+                                    }
+                                    className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-bold cursor-pointer"
+                                  >
+                                    🔄 Replay Match
+                                  </button>
+                                )}
+                                {fix.matchId ? (
+                                  <button
+                                    onClick={() =>
+                                      onViewMatchScorecard(
+                                        fix.matchId!,
+                                        activeTournament.id
+                                      )
+                                    }
+                                    className="px-3.5 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
+                                  >
+                                    View Scorecard →
+                                  </button>
+                                ) : (
+                                  <span className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">
+                                    Completed
+                                  </span>
+                                )}
+                              </>
                             ) : (
                               <>
                                 <button

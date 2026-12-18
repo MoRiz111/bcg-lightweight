@@ -2,6 +2,7 @@ import {
   accumulateMatchIntoPlayerStats,
   db,
   linkMatchingNameProfiles,
+  rebuildAllPlayerStatsFromMatches,
 } from '../db/database';
 import type {
   BallEvent,
@@ -334,6 +335,64 @@ function sumCumulativeTestRuns(
     }
   }
   return { teamARuns, teamBRuns };
+}
+
+/**
+ * Ends a Test match by an innings ONLY when the follow-on was enforced in Innings 3
+ * and the following-on side's combined total across both of its innings is still
+ * strictly less than the leading team's 1st innings total.
+ */
+async function checkAndApplyTestInningsVictory(
+  match: Match,
+  updatedInningsList: Innings[],
+  state: MatchState,
+  eventPrefix?: string
+): Promise<{ ended: boolean; resultText?: string }> {
+  if (
+    match.format !== 'TEST' ||
+    state.isSuperOver ||
+    updatedInningsList.length < 3
+  ) {
+    return { ended: false };
+  }
+
+  const lastInn = updatedInningsList[updatedInningsList.length - 1];
+  const inn1 = updatedInningsList[0];
+  if (!lastInn || !inn1) return { ended: false };
+
+  if (
+    state.followOnEnforced &&
+    lastInn.inningsNumber === 3 &&
+    lastInn.battingTeamId !== inn1.battingTeamId
+  ) {
+    const trailingTeamId = lastInn.battingTeamId;
+    const leadingTeamId = inn1.battingTeamId;
+
+    const trailingCombinedRuns = updatedInningsList
+      .filter((inn) => inn.battingTeamId === trailingTeamId)
+      .reduce((sum, inn) => sum + inn.runs, 0);
+
+    const leadingFirstInningsRuns = inn1.runs;
+
+    if (leadingFirstInningsRuns > trailingCombinedRuns) {
+      const margin = leadingFirstInningsRuns - trailingCombinedRuns;
+      const winningTeam = await db.teams.get(leadingTeamId);
+      const resultText = `${
+        winningTeam?.name ?? 'Team'
+      } won by an innings and ${margin} runs`;
+
+      match.status = 'COMPLETED';
+      match.result = resultText;
+      state.pendingTransition = null;
+      state.lastBallOutcome = eventPrefix
+        ? `${eventPrefix} • ${resultText}`
+        : resultText;
+
+      return { ended: true, resultText };
+    }
+  }
+
+  return { ended: false };
 }
 
 function inferWinningTeamId(
@@ -852,6 +911,110 @@ async function finalizeCompletedMatchSideEffects(matchId: string): Promise<void>
   }
 }
 
+export async function replayMatch(matchId: string): Promise<void> {
+  const existingMatch = await db.matches.get(matchId);
+  if (!existingMatch) return;
+
+  const wasCounted =
+    existingMatch.status === 'COMPLETED' || existingMatch.status === 'TIED';
+  const tournamentId = existingMatch.tournamentId;
+  const fixtureId = existingMatch.fixtureId;
+
+  const allPlayers = await db.players.toArray();
+  const teamAPlayers = existingMatch.playingXIA
+    .map((id) => allPlayers.find((p) => p.id === id))
+    .filter((p): p is Player => Boolean(p));
+  const teamBPlayers = existingMatch.playingXIB
+    .map((id) => allPlayers.find((p) => p.id === id))
+    .filter((p): p is Player => Boolean(p));
+
+  const isTest = existingMatch.format === 'TEST';
+  const day1Roll = isTest ? rollDynamicTestDailyOvers() : null;
+  const totalOvers =
+    existingMatch.format === 'T20'
+      ? 20
+      : existingMatch.format === 'ODI'
+      ? 50
+      : 450;
+
+  const firstInnings = buildInnings(
+    1,
+    existingMatch.teamAId,
+    existingMatch.teamBId,
+    teamAPlayers,
+    teamBPlayers,
+    existingMatch.wicketkeeperBId,
+    existingMatch.format,
+    undefined,
+    false
+  );
+
+  const resetMatch: Match = {
+    ...existingMatch,
+    status: 'LIVE',
+    result: undefined,
+    autoPlayerOfTheMatchId: undefined,
+    playerOfTheMatchId: undefined,
+    playerOfTheMatchSummary: undefined,
+    totalOvers,
+    state: {
+      strikerId: teamAPlayers[0]?.id ?? existingMatch.playingXIA[0],
+      nonStrikerId: teamAPlayers[1]?.id ?? existingMatch.playingXIA[1],
+      currentBowlerId:
+        existingMatch.openingBowlersB?.[0] ??
+        teamBPlayers[10]?.id ??
+        existingMatch.playingXIB[10],
+      currentOver: 0,
+      currentBall: 0,
+      totalRuns: 0,
+      wickets: 0,
+      target: undefined,
+      innings: 1,
+      isFreeHit: false,
+      isSuperOver: false,
+      superOverCount: 0,
+      followOnEnforced: false,
+      lastBallOutcome: isTest
+        ? `Match replayed — Day 1 Begins! (${day1Roll!.note})`
+        : 'Match replayed — Innings 1 begins!',
+      lastDrsEvent: null,
+      lastMilestone: null,
+      pendingTransition: null,
+      ...(isTest
+        ? {
+            currentDay: 1,
+            dayOversBowled: 0,
+            dayOversTarget: day1Roll!.overs,
+            dayBaseOversTarget: day1Roll!.overs,
+            totalMatchOvers: 0,
+            dayPaceBalls: 0,
+            daySpinBalls: 0,
+            dayDelayOvers: 0,
+            dayAppliedPaceAdjust: 0,
+            stumpsNotification: null,
+          }
+        : {}),
+    },
+    inningsList: [firstInnings],
+  };
+
+  await db.transaction('rw', db.matches, db.ballEvents, async () => {
+    await db.ballEvents.where('matchId').equals(matchId).delete();
+    await db.matches.put(resetMatch);
+  });
+
+  if (wasCounted) {
+    await rebuildAllPlayerStatsFromMatches();
+  }
+
+  if (tournamentId) {
+    const { rollbackAndRecalculateTournamentAfterReplay } = await import(
+      './tournamentEngine'
+    );
+    await rollbackAndRecalculateTournamentAfterReplay(tournamentId, fixtureId);
+  }
+}
+
 export async function confirmPendingTransition(
   matchId: string,
   enforceFollowOn?: boolean
@@ -1313,31 +1476,16 @@ export async function declareTestInnings(matchId: string): Promise<void> {
   const batTeam = await db.teams.get(innings.battingTeamId);
   const bowlTeam = await db.teams.get(innings.bowlingTeamId);
 
-  // Check immediate Test innings victory when >= 3 innings have been completed
-  if (updatedInningsList.length >= 3) {
-    const { teamARuns, teamBRuns } = sumCumulativeTestRuns(
-      match,
-      updatedInningsList
-    );
-    const margin = Math.abs(teamARuns - teamBRuns);
-    if (margin > 0) {
-      const aAhead = teamARuns > teamBRuns;
-      const winningTeamId = aAhead ? match.teamAId : match.teamBId;
-      const winningTeam = aAhead
-        ? await db.teams.get(match.teamAId)
-        : await db.teams.get(match.teamBId);
-      const resultText = `${
-        winningTeam?.name ?? 'Team'
-      } won by an innings and ${margin} runs`;
-
-      match.status = 'COMPLETED';
-      match.result = resultText;
-      match.state.lastBallOutcome = `INNINGS DECLARED! ${resultText}`;
-      match.state.pendingTransition = null;
-      await db.matches.put(match);
-      await finalizeCompletedMatchSideEffects(match.id);
-      return;
-    }
+  const inningsWin = await checkAndApplyTestInningsVictory(
+    match,
+    updatedInningsList,
+    match.state,
+    'INNINGS DECLARED!'
+  );
+  if (inningsWin.ended) {
+    await db.matches.put(match);
+    await finalizeCompletedMatchSideEffects(match.id);
+    return;
   }
 
   const nextInningsNum = (innings.inningsNumber + 1) as 2 | 3 | 4;
@@ -1442,6 +1590,12 @@ export async function playNextBall(matchId: string): Promise<void> {
   let effectiveRuns = outcome.runs;
   let effectiveExtrasType: ExtrasType = outcome.extrasType;
   let effectiveExtraRuns = outcome.extraRuns;
+
+  if (effectiveExtrasType === 'WIDE') {
+    const completedRuns = Math.max(0, outcome.runs);
+    effectiveRuns = completedRuns;
+    effectiveExtraRuns = 1;
+  }
 
   const style = bowlerProfile?.bowlingStyle ?? 'RM';
   const isOutrightFastBowler = style === 'RF' || style === 'LF';
@@ -1575,13 +1729,14 @@ export async function playNextBall(matchId: string): Promise<void> {
   const totalBallRuns = effectiveRuns + effectiveExtraRuns;
 
   innings.runs += totalBallRuns;
-  if (effectiveExtrasType === 'WIDE') innings.extras.wides += effectiveExtraRuns;
+  if (effectiveExtrasType === 'WIDE') innings.extras.wides += totalBallRuns;
   if (effectiveExtrasType === 'NO_BALL')
     innings.extras.noBalls += effectiveExtraRuns;
   if (effectiveExtrasType === 'BYE') innings.extras.byes += effectiveExtraRuns;
   if (effectiveExtrasType === 'LEG_BYE')
     innings.extras.legByes += effectiveExtraRuns;
-  innings.extras.total += effectiveExtraRuns;
+  innings.extras.total +=
+    effectiveExtrasType === 'WIDE' ? totalBallRuns : effectiveExtraRuns;
 
   if (effectiveExtrasType !== 'WIDE') striker.balls += 1;
   if (!effectiveExtrasType || effectiveExtrasType === 'NO_BALL') {
@@ -1619,20 +1774,25 @@ export async function playNextBall(matchId: string): Promise<void> {
         ? `st †${fielderName} b ${bowler.name}`
         : `b ${bowler.name}`;
 
+    const batterLineSummary = `${striker.runs}(${striker.balls})(${striker.fours}x4,${striker.sixes}x6)`;
+
     outcomeLabel =
       drsReviewEvent?.verdict === 'OVERTURNED'
-        ? `WICKET! (${striker.dismissalText}) [DRS Overturned]`
-        : `WICKET! (${striker.dismissalText})`;
+        ? `WICKET! (${striker.dismissalText}) [DRS Overturned] • ${batterLineSummary}`
+        : `WICKET! (${striker.dismissalText}) • ${batterLineSummary}`;
 
     if (innings.wickets < maxWickets) {
       const nextBatterId = innings.battingOrder[innings.wickets + 1];
       if (nextBatterId) state.strikerId = nextBatterId;
     }
+  } else if (effectiveExtrasType === 'WIDE') {
+    outcomeLabel =
+      effectiveRuns > 0
+        ? `${effectiveExtraRuns}wd + ${effectiveRuns} (${totalBallRuns} runs)`
+        : `${effectiveExtraRuns}wd`;
   } else if (effectiveExtrasType) {
     outcomeLabel = `${effectiveExtraRuns}${
-      effectiveExtrasType === 'WIDE'
-        ? 'wd'
-        : effectiveExtrasType === 'NO_BALL'
+      effectiveExtrasType === 'NO_BALL'
         ? 'nb'
         : effectiveExtrasType === 'BYE'
         ? 'b'
@@ -1804,34 +1964,16 @@ export async function playNextBall(matchId: string): Promise<void> {
     timestamp: Date.now(),
   };
 
-  // Immediate Test Innings Victory when an innings ends with >= 3 innings completed and one team ahead
-  if (
-    isTestMatch &&
-    allOut &&
-    updatedInningsList.length >= 3 &&
-    !targetChased
-  ) {
-    const { teamARuns, teamBRuns } = sumCumulativeTestRuns(
+  if (allOut && !targetChased) {
+    const inningsWin = await checkAndApplyTestInningsVictory(
       match,
-      updatedInningsList
+      updatedInningsList,
+      state,
+      `${eventOver}.${eventBall} ${bowler.name} to ${striker.name}: ${outcomeLabel}`
     );
-    const margin = Math.abs(teamARuns - teamBRuns);
-    if (margin > 0) {
-      const aAhead = teamARuns > teamBRuns;
-      const winningTeam = aAhead
-        ? await db.teams.get(match.teamAId)
-        : await db.teams.get(match.teamBId);
-      const resultText = `${
-        winningTeam?.name ?? 'Team'
-      } won by an innings and ${margin} runs`;
-
-      match.status = 'COMPLETED';
-      match.result = resultText;
-      state.lastBallOutcome = `${eventOver}.${eventBall} ${bowler.name} to ${striker.name}: ${outcomeLabel} • ${resultText}`;
+    if (inningsWin.ended) {
       ballEvent.commentary = state.lastBallOutcome;
-      state.pendingTransition = null;
       match.state = state;
-
       await db.transaction('rw', db.matches, db.ballEvents, async () => {
         await db.matches.put(match);
         await db.ballEvents.add(ballEvent);

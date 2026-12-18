@@ -14,6 +14,7 @@ import {
   dismissStumpsNotification,
   playFullOver,
   playNextBall,
+  replayMatch,
   selectNextBowler,
   setManualPlayerOfTheMatch,
   simulateCurrentDay,
@@ -241,6 +242,17 @@ export default function App() {
     if (activeMatchId === matchId) {
       setActiveMatchId(null);
     }
+  };
+
+  const handleReplayActiveMatch = async (matchId: string) => {
+    const ok = window.confirm(
+      'Replay this match from Ball 1? Recorded stats and standings impact from this match will be rolled back and recalculated.'
+    );
+    if (!ok) return;
+    await runWithBusyLock('Resetting Match for Replay...', async () => {
+      await replayMatch(matchId);
+      setActiveTab('LIVE');
+    });
   };
 
   if (!match && seriesHubMode) {
@@ -628,6 +640,16 @@ export default function App() {
   const nonStriker = currentInnings.battingCard[match.state.nonStrikerId];
   const bowler = currentInnings.bowlingCard[match.state.currentBowlerId];
 
+  const prevOverBowlerId =
+    match.state.previousBowlerId ??
+    (currentInnings.bowlingOrder ?? [])
+      .slice()
+      .reverse()
+      .find((id) => id !== match.state.currentBowlerId);
+  const previousOverBowler = prevOverBowlerId
+    ? currentInnings.bowlingCard[prevOverBowlerId]
+    : undefined;
+
   const getCaptainIdForTeam = (tId: string): string | undefined =>
     tId === match.teamAId ? match.captainAId : match.captainBId;
 
@@ -979,6 +1001,15 @@ export default function App() {
           </button>
 
           <div className="flex flex-wrap gap-2">
+            {match.status !== 'LIVE' && (
+              <button
+                type="button"
+                onClick={() => handleReplayActiveMatch(match.id)}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 cursor-pointer"
+              >
+                🔄 Replay Match
+              </button>
+            )}
             {match.status === 'LIVE' &&
               !pendingTransition &&
               isTestMatch &&
@@ -1211,6 +1242,13 @@ export default function App() {
                   </div>
                 )}
                 <div className="flex sm:justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleReplayActiveMatch(match.id)}
+                    className="px-3.5 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold text-xs cursor-pointer"
+                  >
+                    🔄 Replay Match
+                  </button>
                   {match.status === 'TIED' && match.allowSuperOver && (
                     <button
                       onClick={() => startSuperOver(match.id)}
@@ -1457,6 +1495,11 @@ export default function App() {
             captainBId={match.captainBId}
             wicketkeeperAId={match.wicketkeeperAId}
             wicketkeeperBId={match.wicketkeeperBId}
+            onReplayMatch={
+              match.status !== 'LIVE'
+                ? () => handleReplayActiveMatch(match.id)
+                : undefined
+            }
           />
         ) : (
           <>
@@ -1545,9 +1588,10 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Current Bowler & Previous Over Bowler Side-by-Side */}
               <div className={`rounded-xl p-4 space-y-2.5 ${matchCardClass}`}>
                 <div className="text-xs uppercase text-slate-400 font-semibold">
-                  Current Bowler
+                  Bowling Spell
                 </div>
                 <div className="flex justify-between font-bold text-sky-400">
                   <span>
@@ -1558,20 +1602,52 @@ export default function App() {
                       : ''}{' '}
                     <span className="text-xs font-normal text-slate-400">
                       ({playersMap[bowler?.playerId]?.bowlingStyle ?? 'RM'})
-                    </span>
+                    </span>{' '}
+                    *
                   </span>
                   <span>
                     {bowler?.wickets}-{bowler?.runsConceded} ({bowler?.overs})
                   </span>
                 </div>
-                <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-400">
-                  <span>Extras: {currentInnings.extras.total}</span>
+                <div className="flex justify-between text-slate-300">
                   <span>
-                    DRS Left: {battingTeam?.shortName ?? 'BAT'} {batDrsLeft} •{' '}
-                    {bowlingTeam?.shortName ?? 'BOWL'} {bowlDrsLeft}
+                    {previousOverBowler ? (
+                      <>
+                        Prev Over: {previousOverBowler.name}
+                        {previousOverBowler.playerId ===
+                        getCaptainIdForTeam(currentInnings.bowlingTeamId)
+                          ? ' (c)'
+                          : ''}{' '}
+                        <span className="text-xs text-slate-400">
+                          (
+                          {playersMap[previousOverBowler.playerId]
+                            ?.bowlingStyle ?? 'RM'}
+                          )
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-slate-500">
+                        Prev Over: None yet
+                      </span>
+                    )}
+                  </span>
+                  <span>
+                    {previousOverBowler
+                      ? `${previousOverBowler.wickets}-${previousOverBowler.runsConceded} (${previousOverBowler.overs})`
+                      : '-'}
                   </span>
                 </div>
               </div>
+            </div>
+
+            <div
+              className={`rounded-xl px-4 py-2.5 flex flex-wrap justify-between gap-2 text-xs text-slate-400 ${matchCardClass}`}
+            >
+              <span>Extras: {currentInnings.extras.total}</span>
+              <span>
+                DRS Left: {battingTeam?.shortName ?? 'BAT'} {batDrsLeft} •{' '}
+                {bowlingTeam?.shortName ?? 'BOWL'} {bowlDrsLeft}
+              </span>
             </div>
 
             {recentBalls.length > 0 && (

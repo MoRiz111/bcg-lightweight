@@ -331,160 +331,141 @@ export function accumulateMatchIntoPlayerStats(
   }
 }
 
-export interface SquadJsonMergeEntry {
-  teamId?: string;
-  teamName?: string;
-  name?: string;
-  shortName?: string;
-  format?: MatchFormat;
-  players: {
-    name: string;
-    role?: PlayerRole;
-    bowlingStyle?: BowlingStyle;
-    isCaptain?: boolean;
-    isViceCaptain?: boolean;
-    isWicketkeeper?: boolean;
-    isOverseas?: boolean;
-    formats?: MatchFormat[];
-  }[];
+/**
+ * Recomputes all player career/format/league stats cleanly from all currently
+ * COMPLETED or TIED matches in IndexedDB (used when a completed match is replayed).
+ */
+export async function rebuildAllPlayerStatsFromMatches(): Promise<void> {
+  const [allPlayers, allCompletedMatches] = await Promise.all([
+    db.players.toArray(),
+    db.matches
+      .filter((m) => m.status === 'COMPLETED' || m.status === 'TIED')
+      .toArray(),
+  ]);
+
+  const playerMap = new Map<string, Player>();
+  for (const p of allPlayers) {
+    const clone = structuredClone(p);
+    clone.batting = createEmptyBattingStats();
+    clone.bowling = createEmptyBowlingStats();
+    clone.formatStats = {};
+    clone.leagueStats = {};
+    clone.totalMatches = 0;
+    playerMap.set(clone.id, clone);
+  }
+
+  allCompletedMatches.sort((a, b) => a.createdAt - b.createdAt);
+  for (const m of allCompletedMatches) {
+    accumulateMatchIntoPlayerStats(playerMap, m);
+  }
+
+  linkMatchingNameProfiles(playerMap);
+  await db.players.bulkPut(Array.from(playerMap.values()));
+}
+
+export async function exportPlayersJson(): Promise<string> {
+  const allPlayers = await db.players.toArray();
+  return JSON.stringify(allPlayers, null, 2);
 }
 
 /**
- * Non-destructively merges a squad JSON object or array of squad objects
- * into existing teams & players without overwriting stats or removing formats.
+ * Non-destructively imports players from JSON: adds missing players without
+ * overwriting existing players' stats/history, while updating differentiated
+ * all-rounder roles when specified.
  */
-export async function mergeSquadJsonIntoDatabase(
-  rawJson: string,
-  defaultFormat: MatchFormat = 'T20'
+export async function importPlayersJsonNonDestructive(
+  rawJson: string
 ): Promise<{
-  teamsMatchedOrCreated: number;
-  playersCreated: number;
-  playersUpdated: number;
+  addedCount: number;
+  updatedRoleCount: number;
 }> {
   const parsed = JSON.parse(rawJson);
-  const entries: SquadJsonMergeEntry[] = Array.isArray(parsed)
+  const incomingList: Partial<Player>[] = Array.isArray(parsed)
     ? parsed
-    : Array.isArray(parsed?.squads)
-    ? parsed.squads
-    : [parsed];
+    : Array.isArray(parsed?.players)
+    ? parsed.players
+    : [];
 
-  if (entries.length === 0 || !Array.isArray(entries[0]?.players)) {
-    throw new Error(
-      'Invalid squad JSON: expected a squad object or array with a "players" array.'
-    );
+  if (incomingList.length === 0) {
+    throw new Error('JSON must contain an array of players.');
   }
 
-  let teamsMatchedOrCreated = 0;
-  let playersCreated = 0;
-  let playersUpdated = 0;
+  let addedCount = 0;
+  let updatedRoleCount = 0;
 
   await db.transaction('rw', db.teams, db.players, async () => {
-    const allTeams = await db.teams.toArray();
-    const allPlayers = await db.players.toArray();
-    const playerMap = new Map(allPlayers.map((p) => [p.id, structuredClone(p)]));
+    const [allTeams, existingPlayers] = await Promise.all([
+      db.teams.toArray(),
+      db.players.toArray(),
+    ]);
+    const validTeamIds = new Set(allTeams.map((t) => t.id));
+    const playerMap = new Map<string, Player>(
+      existingPlayers.map((p) => [p.id, structuredClone(p)])
+    );
 
-    for (const entry of entries) {
-      if (!Array.isArray(entry.players)) continue;
+    const differentiableRoles = new Set<PlayerRole>([
+      'BATTING_ALL_ROUNDER',
+      'BOWLING_ALL_ROUNDER',
+      'ALL_ROUNDER',
+    ]);
 
-      const targetFormat: MatchFormat = entry.format ?? defaultFormat;
-      const candId = (entry.teamId ?? '').trim().toLowerCase();
-      const candShort = (entry.shortName ?? '').trim().toLowerCase();
-      const candName = (entry.teamName ?? entry.name ?? '')
-        .trim()
-        .toLowerCase();
-
-      let team = allTeams.find(
-        (t) =>
-          (candId && t.id.toLowerCase() === candId) ||
-          (candShort && t.shortName.toLowerCase() === candShort) ||
-          (candName && t.name.toLowerCase() === candName)
-      );
-
-      if (!team) {
-        const generatedId =
-          candId ||
-          `team_${(candShort || candName || 'custom').replace(/[^a-z0-9]/g, '_')}_${Date.now()}`;
-        team = {
-          id: generatedId,
-          name: entry.teamName ?? entry.name ?? candShort.toUpperCase() ?? 'Custom Team',
-          shortName: (
-            entry.shortName ??
-            (entry.teamName ?? entry.name ?? 'CUS').slice(0, 3)
-          ).toUpperCase(),
-          category: 'INTERNATIONAL',
-          isTestNation: true,
-        };
-        allTeams.push(team);
-        await db.teams.add(team);
-        teamsMatchedOrCreated += 1;
-      } else {
-        teamsMatchedOrCreated += 1;
+    for (let i = 0; i < incomingList.length; i++) {
+      const inc = incomingList[i];
+      if (!inc?.name?.trim() || !inc.teamId || !validTeamIds.has(inc.teamId)) {
+        continue;
       }
 
-      const teamPlayers = Array.from(playerMap.values()).filter(
-        (p) => p.teamId === team!.id
+      const normName = normalizePlayerName(inc.name);
+      const existingSameTeam = Array.from(playerMap.values()).find(
+        (p) =>
+          p.teamId === inc.teamId && normalizePlayerName(p.name) === normName
       );
 
-      for (let i = 0; i < entry.players.length; i++) {
-        const incoming = entry.players[i];
-        if (!incoming?.name?.trim()) continue;
-        const normName = normalizePlayerName(incoming.name);
-        const existing = teamPlayers.find(
-          (p) => normalizePlayerName(p.name) === normName
-        );
-
-        const incomingFormats = Array.from(
-          new Set<MatchFormat>([
-            ...(existing?.formats ?? []),
-            ...(incoming.formats ?? []),
-            targetFormat,
-          ])
-        );
-
-        if (existing) {
-          let didUpdate = false;
-          if (
-            (existing.formats ?? []).length !== incomingFormats.length ||
-            incomingFormats.some((f) => !(existing.formats ?? []).includes(f))
-          ) {
-            existing.formats = incomingFormats;
-            didUpdate = true;
-          }
-          if (
-            incoming.role &&
-            (incoming.role === 'BATTING_ALL_ROUNDER' ||
-              incoming.role === 'BOWLING_ALL_ROUNDER' ||
-              incoming.role === 'ALL_ROUNDER') &&
-            existing.role !== incoming.role
-          ) {
-            existing.role = incoming.role;
-            didUpdate = true;
-          }
-          if (didUpdate) {
-            playerMap.set(existing.id, existing);
-            playersUpdated += 1;
-          }
-        } else {
-          const newPlayer = createEmptyPlayer(
-            `${team.id}_merge_${Date.now()}_${i}`,
-            team.id,
-            incoming.name.trim(),
-            incoming.role ?? 'BATTER',
-            {
-              bowlingStyle: incoming.bowlingStyle ?? 'RM',
-              isCaptain: Boolean(incoming.isCaptain),
-              isViceCaptain: Boolean(incoming.isViceCaptain),
-              isWicketkeeper:
-                Boolean(incoming.isWicketkeeper) ||
-                incoming.role === 'WICKETKEEPER',
-              isOverseas: Boolean(incoming.isOverseas),
-              formats: incomingFormats,
-            }
-          );
-          playerMap.set(newPlayer.id, newPlayer);
-          teamPlayers.push(newPlayer);
-          playersCreated += 1;
+      if (existingSameTeam) {
+        let changed = false;
+        if (
+          inc.role &&
+          differentiableRoles.has(inc.role) &&
+          existingSameTeam.role !== inc.role
+        ) {
+          existingSameTeam.role = inc.role;
+          changed = true;
+          updatedRoleCount += 1;
         }
+        if (Array.isArray(inc.formats) && inc.formats.length > 0) {
+          const mergedFmts = Array.from(
+            new Set<MatchFormat>([...(existingSameTeam.formats ?? []), ...inc.formats])
+          );
+          if (mergedFmts.length !== (existingSameTeam.formats ?? []).length) {
+            existingSameTeam.formats = mergedFmts;
+            changed = true;
+          }
+        }
+        if (changed) {
+          playerMap.set(existingSameTeam.id, existingSameTeam);
+        }
+      } else {
+        const newId =
+          inc.id && !playerMap.has(inc.id)
+            ? inc.id
+            : `${inc.teamId}_imp_${Date.now()}_${i}`;
+        const created = createEmptyPlayer(
+          newId,
+          inc.teamId,
+          inc.name.trim(),
+          inc.role ?? 'BATTER',
+          {
+            bowlingStyle: inc.bowlingStyle ?? 'RM',
+            isCaptain: Boolean(inc.isCaptain),
+            isViceCaptain: Boolean(inc.isViceCaptain),
+            isWicketkeeper:
+              Boolean(inc.isWicketkeeper) || inc.role === 'WICKETKEEPER',
+            isOverseas: Boolean(inc.isOverseas),
+            formats: inc.formats,
+          }
+        );
+        playerMap.set(created.id, created);
+        addedCount += 1;
       }
     }
 
@@ -492,7 +473,7 @@ export async function mergeSquadJsonIntoDatabase(
     await db.players.bulkPut(Array.from(playerMap.values()));
   });
 
-  return { teamsMatchedOrCreated, playersCreated, playersUpdated };
+  return { addedCount, updatedRoleCount };
 }
 
 export async function exportDatabaseBackupJson(): Promise<string> {
