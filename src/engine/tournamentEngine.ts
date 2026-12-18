@@ -1,4 +1,4 @@
-import { db } from '../db/database';
+import { db, rebuildAllPlayerStatsFromMatches } from '../db/database';
 import type {
   Match,
   MatchFormat,
@@ -77,6 +77,7 @@ interface ExtendedTournament extends Tournament {
   linkedSeriesIds?: string[];
   wtcSeriesMosOverrides?: Record<string, { playerId: string; summary: string }>;
   autoManOfTheSeriesId?: string;
+  squadByTeamId?: Record<string, string[]>;
 }
 
 export const WTC_TEAM_IDS = [
@@ -398,14 +399,30 @@ function buildBilateralFixtures(
   return fixtures;
 }
 
+function normalizeSquadMap(
+  teamIds: string[],
+  squadByTeamId?: Record<string, string[]>
+): Record<string, string[]> | undefined {
+  if (!squadByTeamId) return undefined;
+  const entries = Object.entries(squadByTeamId)
+    .filter(
+      ([tid, ids]) =>
+        teamIds.includes(tid) && Array.isArray(ids) && ids.length > 0
+    )
+    .map(([tid, ids]) => [tid, Array.from(new Set(ids.filter(Boolean)))] as const);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
 export async function createTournament(
   name: string,
   formatType: Tournament['formatType'],
   matchFormat: MatchFormat,
   teamIds: string[],
-  bilateralMatchCount = 3
+  bilateralMatchCount = 3,
+  squadByTeamId?: Record<string, string[]>
 ): Promise<string> {
   const id = `tourn_${Date.now()}`;
+  const normalizedSquadByTeamId = normalizeSquadMap(teamIds, squadByTeamId);
 
   if (formatType === 'T20_WC_2026' && teamIds.length === 20) {
     const { pointsTable, fixtures } = buildT20WcFourGroupSetup(teamIds);
@@ -419,6 +436,9 @@ export async function createTournament(
       pointsTable,
       status: 'ACTIVE',
       createdAt: Date.now(),
+      ...(normalizedSquadByTeamId
+        ? { squadByTeamId: normalizedSquadByTeamId }
+        : {}),
     };
     await db.tournaments.add(tournament);
     return id;
@@ -445,6 +465,9 @@ export async function createTournament(
     pointsTable,
     status: 'ACTIVE',
     createdAt: Date.now(),
+    ...(normalizedSquadByTeamId
+      ? { squadByTeamId: normalizedSquadByTeamId }
+      : {}),
   };
 
   await db.tournaments.add(tournament);
@@ -572,7 +595,10 @@ export async function linkExistingBilateralSeriesToWtc(
     .toArray();
   const allLinkedMatches =
     linked.size > 0
-      ? await db.matches.where('tournamentId').anyOf(Array.from(linked)).toArray()
+      ? await db.matches
+          .where('tournamentId')
+          .anyOf(Array.from(linked))
+          .toArray()
       : [];
   const completedPool = [...allTMatches, ...allLinkedMatches].filter(
     (m) => m.status === 'COMPLETED' || m.status === 'TIED'
@@ -2231,10 +2257,7 @@ export async function launchTournamentFixture(
   const fixture = (tournament.fixtures ?? []).find((f) => f.id === fixtureId);
   if (!fixture) throw new Error('Fixture not found');
 
-  if (
-    fixture.linkedSourceTournamentId &&
-    fixture.linkedSourceFixtureId
-  ) {
+  if (fixture.linkedSourceTournamentId && fixture.linkedSourceFixtureId) {
     const canonicalMatchId = await launchTournamentFixture(
       fixture.linkedSourceTournamentId,
       fixture.linkedSourceFixtureId,
@@ -2490,15 +2513,10 @@ export async function updateTournamentTeamSquad(
     };
   }
 
-  const currentMap: Record<string, string[]> = {
-    ...((tournament as unknown as { squadByTeamId?: Record<string, string[]> })
-      .squadByTeamId ?? {}),
+  tournament.squadByTeamId = {
+    ...(tournament.squadByTeamId ?? {}),
     [teamId]: uniquePlayerIds,
   };
-
-  (
-    tournament as unknown as { squadByTeamId?: Record<string, string[]> }
-  ).squadByTeamId = currentMap;
 
   await db.tournaments.put(tournament);
   return { ok: true };
@@ -2541,7 +2559,6 @@ export async function rollbackAndRecalculateTournamentAfterReplay(
     }
   }
 
-  // Reset points table rows before re-syncing still-completed matches
   for (const entry of tournament.pointsTable ?? []) {
     entry.matchesPlayed = 0;
     entry.wins = 0;
@@ -2583,4 +2600,197 @@ export async function rollbackAndRecalculateTournamentAfterReplay(
     }
     await syncMatchToTournament(m.id);
   }
+}
+
+export async function removeWtcBilateralSeries(
+  tournamentId: string,
+  seriesKey: string
+): Promise<{ ok: boolean; error?: string }> {
+  const tournament = (await db.tournaments.get(tournamentId)) as
+    | ExtendedTournament
+    | undefined;
+  if (!tournament || tournament.formatType !== 'WTC') {
+    return { ok: false, error: 'WTC tournament not found.' };
+  }
+
+  const allFixtures = tournament.fixtures ?? [];
+  const matchingFixtures = allFixtures.filter(
+    (f) =>
+      f.stage === 'WTC_SERIES' &&
+      (f.seriesLabel === seriesKey ||
+        [f.teamAId, f.teamBId].sort().join('__') === seriesKey)
+  );
+
+  if (matchingFixtures.length === 0) {
+    return { ok: false, error: 'Series not found in WTC schedule.' };
+  }
+
+  const removedFixtureIds = new Set(matchingFixtures.map((f) => f.id));
+  const linkedSourceFixtureIds = new Set(
+    matchingFixtures
+      .map((f) => f.linkedSourceFixtureId)
+      .filter((id): id is string => Boolean(id))
+  );
+
+  const allEvents = (await db.tournaments.toArray()) as ExtendedTournament[];
+  const matchedLabels = new Set(
+    matchingFixtures.map((f) => f.seriesLabel).filter(Boolean)
+  );
+  const linkedSourceTournamentIds = new Set(
+    matchingFixtures
+      .map((f) => f.linkedSourceTournamentId)
+      .filter((id): id is string => Boolean(id))
+  );
+
+  const candidateLinkedIds = new Set<string>([
+    ...(tournament.linkedSeriesIds ?? []).filter((id) =>
+      linkedSourceTournamentIds.size > 0
+        ? linkedSourceTournamentIds.has(id)
+        : true
+    ),
+    ...allEvents
+      .filter(
+        (ev) =>
+          ev.formatType === 'BILATERAL' &&
+          (linkedSourceTournamentIds.has(ev.id) || matchedLabels.has(ev.name))
+      )
+      .map((ev) => ev.id),
+  ]);
+
+  const otherWtcEvents = allEvents.filter(
+    (ev) => ev.formatType === 'WTC' && ev.id !== tournamentId
+  );
+  const safeLinkedIdsToDelete = new Set<string>();
+  for (const linkedId of candidateLinkedIds) {
+    const stillReferenced = otherWtcEvents.some((other) => {
+      const refsLinked = (other.linkedSeriesIds ?? []).includes(linkedId);
+      const refsFixture = (other.fixtures ?? []).some(
+        (f) => f.linkedSourceTournamentId === linkedId
+      );
+      return refsLinked || refsFixture;
+    });
+    if (!stillReferenced) {
+      safeLinkedIdsToDelete.add(linkedId);
+    }
+  }
+
+  const allDbMatches = await db.matches.toArray();
+  const removedMatchIdSet = new Set<string>(
+    matchingFixtures
+      .map((f) => f.matchId)
+      .filter((id): id is string => Boolean(id))
+  );
+
+  for (const m of allDbMatches) {
+    if (
+      (m.tournamentId === tournamentId &&
+        (removedFixtureIds.has(m.fixtureId ?? '') ||
+          linkedSourceFixtureIds.has(m.fixtureId ?? ''))) ||
+      (m.tournamentId && safeLinkedIdsToDelete.has(m.tournamentId))
+    ) {
+      removedMatchIdSet.add(m.id);
+    }
+  }
+
+  const removedMatchIds = Array.from(removedMatchIdSet);
+  const hadCompletedMatches =
+    matchingFixtures.some((f) => f.status === 'COMPLETED') ||
+    removedMatchIds.length > 0;
+
+  if (removedMatchIds.length > 0) {
+    await db.transaction('rw', db.matches, db.ballEvents, async () => {
+      for (const mId of removedMatchIds) {
+        await db.ballEvents.where('matchId').equals(mId).delete();
+        await db.matches.delete(mId);
+      }
+    });
+  }
+
+  tournament.fixtures = allFixtures
+    .filter((f) => !removedFixtureIds.has(f.id))
+    .map((f, idx) => ({
+      ...f,
+      matchNumber: idx + 1,
+    }));
+
+  if (tournament.wtcSeriesMosOverrides) {
+    const nextOverrides = { ...tournament.wtcSeriesMosOverrides };
+    for (const fix of matchingFixtures) {
+      if (fix.seriesLabel) delete nextOverrides[fix.seriesLabel];
+    }
+    delete nextOverrides[seriesKey];
+    tournament.wtcSeriesMosOverrides = nextOverrides;
+  }
+
+  if (tournament.linkedSeriesIds?.length && candidateLinkedIds.size > 0) {
+    tournament.linkedSeriesIds = tournament.linkedSeriesIds.filter(
+      (id) => !candidateLinkedIds.has(id)
+    );
+  }
+
+  for (const entry of tournament.pointsTable ?? []) {
+    entry.matchesPlayed = 0;
+    entry.wins = 0;
+    entry.losses = 0;
+    entry.ties = 0;
+    entry.draws = 0;
+    entry.points = 0;
+    entry.pointsContested = 0;
+    entry.pct = 0;
+    entry.runsScored = 0;
+    entry.oversFaced = 0;
+    entry.runsConceded = 0;
+    entry.oversBowled = 0;
+    entry.netRunRate = 0;
+  }
+
+  tournament.status = 'ACTIVE';
+  tournament.championTeamId = undefined;
+  tournament.seriesResultText = undefined;
+  tournament.autoManOfTheSeriesId = undefined;
+  tournament.manOfTheSeriesId = undefined;
+  tournament.manOfTheSeriesSummary = undefined;
+
+  await db.tournaments.put(tournament);
+
+  const remainingFixtureIds = new Set(
+    (tournament.fixtures ?? []).map((f) => f.id)
+  );
+  const remainingMatches = (await db.matches.toArray()).filter(
+    (m) =>
+      !removedMatchIdSet.has(m.id) &&
+      (m.tournamentId === tournamentId ||
+        (m.fixtureId && remainingFixtureIds.has(m.fixtureId)))
+  );
+
+  const completedRemaining = remainingMatches
+    .filter((m) => m.status === 'COMPLETED' || m.status === 'TIED')
+    .sort((a, b) => a.createdAt - b.createdAt);
+
+  const refreshed = (await db.tournaments.get(tournamentId)) as
+    | ExtendedTournament
+    | undefined;
+  if (refreshed) {
+    for (const m of completedRemaining) {
+      const fix = refreshed.fixtures.find(
+        (f) => f.id === m.fixtureId || f.matchId === m.id
+      );
+      if (fix) {
+        fix.status = 'UPCOMING';
+        fix.winnerTeamId = undefined;
+        fix.loserTeamId = undefined;
+        fix.result = undefined;
+      }
+    }
+    await db.tournaments.put(refreshed);
+    for (const m of completedRemaining) {
+      await syncMatchToTournament(m.id);
+    }
+  }
+
+  if (hadCompletedMatches) {
+    await rebuildAllPlayerStatsFromMatches();
+  }
+
+  return { ok: true };
 }

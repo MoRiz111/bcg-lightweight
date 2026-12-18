@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import {
@@ -17,6 +17,7 @@ import {
   moveTournamentFixture,
   ODI_WC_2023_TEAM_IDS,
   parseRealLifeFixturesInput,
+  removeWtcBilateralSeries,
   scheduleWtcFinal,
   setManualManOfTheSeries,
   simulateTournamentFixture,
@@ -29,6 +30,7 @@ import {
 } from '../engine/tournamentEngine';
 import type {
   MatchFormat,
+  Player,
   PointsTableEntry,
   Team,
   Tournament,
@@ -38,6 +40,103 @@ import { TeamLogo } from './TeamLogo';
 import { MatchSetup } from './MatchSetup';
 
 const GROUP_OPTIONS = ['Group A', 'Group B', 'Group C', 'Group D'];
+
+function normalizeSquadName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function resolveSquadIdsFromJson(
+  rawJson: string,
+  team: Team,
+  teamPlayers: Player[],
+  side: 'A' | 'B'
+): { selectedIds: string[]; missingNames: string[] } {
+  const parsed: unknown = JSON.parse(rawJson);
+  const byId = new Map(teamPlayers.map((p) => [p.id, p]));
+  const byName = new Map(
+    teamPlayers.map((p) => [normalizeSquadName(p.name), p])
+  );
+  const backupIdToName = new Map<string, string>();
+
+  let tokens: string[] = [];
+
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const obj = parsed as {
+      teamA?: string[];
+      teamB?: string[];
+      players?: Array<{ id?: string; name?: string }>;
+      matches?: Array<{ playingXIA?: string[]; playingXIB?: string[] }>;
+    };
+
+    if (Array.isArray(obj.players)) {
+      for (const p of obj.players) {
+        if (p?.id && p?.name) backupIdToName.set(p.id, p.name);
+      }
+    }
+
+    if (side === 'A' && Array.isArray(obj.teamA)) tokens = obj.teamA;
+    else if (side === 'B' && Array.isArray(obj.teamB)) tokens = obj.teamB;
+    else if (Array.isArray(obj.players)) {
+      tokens = obj.players.map((p) => p.id ?? p.name ?? '').filter(Boolean);
+    } else if (Array.isArray(obj.matches) && obj.matches[0]) {
+      tokens =
+        (side === 'A' ? obj.matches[0].playingXIA : obj.matches[0].playingXIB) ??
+        [];
+    }
+  } else if (Array.isArray(parsed)) {
+    const first = parsed[0];
+    if (typeof first === 'string') {
+      tokens = parsed as string[];
+    } else if (first && typeof first === 'object') {
+      const entries = parsed as Array<{
+        teamId?: string;
+        shortName?: string;
+        teamName?: string;
+        players?: Array<{ id?: string; name?: string }>;
+      }>;
+      const entry =
+        entries.find((e) => e.teamId && e.teamId === team.id) ??
+        entries.find(
+          (e) =>
+            e.shortName &&
+            e.shortName.trim().toLowerCase() ===
+              team.shortName.trim().toLowerCase()
+        ) ??
+        entries.find(
+          (e) =>
+            e.teamName &&
+            e.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()
+        );
+      tokens = (entry?.players ?? [])
+        .map((p) => p.id ?? p.name ?? '')
+        .filter(Boolean);
+    }
+  }
+
+  const selectedIds: string[] = [];
+  const seen = new Set<string>();
+  const missingNames: string[] = [];
+
+  for (const raw of tokens) {
+    const token = raw.trim();
+    if (!token) continue;
+    const mappedName = backupIdToName.get(token);
+    const player =
+      byId.get(token) ??
+      (mappedName ? byName.get(normalizeSquadName(mappedName)) : undefined) ??
+      byName.get(normalizeSquadName(token));
+
+    if (!player) {
+      missingNames.push(mappedName ?? token);
+      continue;
+    }
+    if (seen.has(player.id)) continue;
+    seen.add(player.id);
+    selectedIds.push(player.id);
+  }
+
+  return { selectedIds, missingNames };
+}
 
 interface TournamentViewProps {
   teams: Team[];
@@ -85,6 +184,8 @@ export function TournamentView({
   const [draftSquadByTeamId, setDraftSquadByTeamId] = useState<
     Record<string, string[]>
   >({});
+  const [draftSquadNotice, setDraftSquadNotice] = useState<string | null>(null);
+  const draftSquadFileRef = useRef<HTMLInputElement | null>(null);
 
   const [editingActiveSquadTeamId, setEditingActiveSquadTeamId] = useState<
     string | null
@@ -330,6 +431,39 @@ export function TournamentView({
     setDraftSquadByTeamId((prev) => ({ ...prev, [tid]: next }));
   };
 
+  const handleDraftSquadJsonFile = async (
+    e: ChangeEvent<HTMLInputElement>,
+    targetTeamId: string,
+    side: 'A' | 'B'
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const teamObj = teamsMap[targetTeamId];
+    if (!teamObj) return;
+
+    try {
+      const text = await file.text();
+      const roster = getFullRosterForTeam(targetTeamId, matchFormat);
+      const res = resolveSquadIdsFromJson(text, teamObj, roster, side);
+
+      setDraftSquadByTeamId((prev) => ({
+        ...prev,
+        [targetTeamId]: res.selectedIds,
+      }));
+      setDraftSquadNotice(
+        res.missingNames.length > 0
+          ? `${teamObj.shortName}: selected ${res.selectedIds.length} players from ${file.name} (not found: ${res.missingNames.join(', ')})`
+          : `${teamObj.shortName}: selected ${res.selectedIds.length} players from ${file.name}`
+      );
+    } catch (err) {
+      setDraftSquadNotice(
+        err instanceof Error ? err.message : 'Invalid squad JSON file.'
+      );
+    }
+  };
+
   const handleOpenCreate = () => {
     setCustomName(
       isBilateralMode
@@ -338,6 +472,7 @@ export function TournamentView({
     );
     setMatchFormat(isBilateralMode ? 'T20' : activePreset?.matchFormat ?? 'T20');
     setDraftSquadByTeamId({});
+    setDraftSquadNotice(null);
     setShowCreationSquadEditor(false);
     setIsCreating(true);
   };
@@ -377,8 +512,9 @@ export function TournamentView({
 
       const squadMap: Record<string, string[]> = {};
       for (const tid of [bilateralTeamA, bilateralTeamB]) {
-        if (draftSquadByTeamId[tid] && draftSquadByTeamId[tid].length >= 11) {
-          squadMap[tid] = draftSquadByTeamId[tid];
+        const drafted = draftSquadByTeamId[tid];
+        if (Array.isArray(drafted) && drafted.length >= 11) {
+          squadMap[tid] = Array.from(new Set(drafted));
         }
       }
 
@@ -399,8 +535,9 @@ export function TournamentView({
     if (selectedTeamIds.length < 2 || !activePreset) return;
     const squadMap: Record<string, string[]> = {};
     for (const tid of selectedTeamIds) {
-      if (draftSquadByTeamId[tid] && draftSquadByTeamId[tid].length >= 11) {
-        squadMap[tid] = draftSquadByTeamId[tid];
+      const drafted = draftSquadByTeamId[tid];
+      if (Array.isArray(drafted) && drafted.length >= 11) {
+        squadMap[tid] = Array.from(new Set(drafted));
       }
     }
 
@@ -437,6 +574,45 @@ export function TournamentView({
     );
     if (!ok) return;
     await replayMatch(matchId);
+  };
+
+  // TEMPORARY: Remove stale WTC match entries without touching standings/stats
+  const handleRemoveStaleWtcMatch = async (
+    fixtureId: string,
+    matchId?: string
+  ) => {
+    if (!activeTournament) return;
+    const ok = window.confirm(
+      'Remove this stale match entry from the WTC tournament? (Points table and stats are left untouched.)'
+    );
+    if (!ok) return;
+
+    await db.transaction(
+      'rw',
+      db.tournaments,
+      db.matches,
+      db.ballEvents,
+      async () => {
+        const latest = await db.tournaments.get(activeTournament.id);
+        if (!latest) return;
+
+        const targetFix = (latest.fixtures ?? []).find(
+          (f) => f.id === fixtureId
+        );
+        const resolvedMatchId = matchId ?? targetFix?.matchId;
+
+        if (resolvedMatchId) {
+          await db.ballEvents.where('matchId').equals(resolvedMatchId).delete();
+          await db.matches.delete(resolvedMatchId);
+        }
+
+        latest.fixtures = (latest.fixtures ?? [])
+          .filter((f) => f.id !== fixtureId)
+          .map((f, idx) => ({ ...f, matchNumber: idx + 1 }));
+
+        await db.tournaments.put(latest);
+      }
+    );
   };
 
   const handleInstantSim = async (fixtureId: string) => {
@@ -486,6 +662,24 @@ export function TournamentView({
     );
     setWtcSeriesLabel('');
     setShowWtcAddSeries(false);
+  };
+
+  const handleRemoveWtcSeries = async (
+    wtcTournamentId: string,
+    seriesKey: string,
+    seriesName: string
+  ) => {
+    const ok = window.confirm(
+      `Remove "${seriesName}" from this WTC cycle? Any matches and stats from that series will be rolled back.`
+    );
+    if (!ok) return;
+
+    const res = await removeWtcBilateralSeries(wtcTournamentId, seriesKey);
+    if (!res.ok && res.error) {
+      flashReorderAlert(res.error);
+    } else if (selectedUnifiedSeriesId === `${wtcTournamentId}::${seriesKey}`) {
+      setSelectedUnifiedSeriesId(null);
+    }
   };
 
   const handleDeleteEvent = async (
@@ -656,6 +850,22 @@ export function TournamentView({
               </h1>
             </div>
             <div className="flex gap-2">
+              {seriesItem.sourceType === 'WTC_SERIES' &&
+                seriesItem.parentTournamentId && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleRemoveWtcSeries(
+                        seriesItem.parentTournamentId!,
+                        seriesItem.seriesLabel ?? seriesItem.name,
+                        seriesItem.name
+                      )
+                    }
+                    className="px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-bold cursor-pointer"
+                  >
+                    🗑️ Remove Series
+                  </button>
+                )}
               {seriesItem.deletableTournamentId && (
                 <button
                   onClick={() =>
@@ -923,6 +1133,8 @@ export function TournamentView({
       creationSquadTeams.find((t) => t.id === draftSquadTeamId)?.id ??
       creationSquadTeams[0]?.id ??
       '';
+    const activeDraftSide: 'A' | 'B' =
+      activeDraftTeamId === bilateralTeamB ? 'B' : 'A';
     const activeDraftRoster = activeDraftTeamId
       ? getFullRosterForTeam(activeDraftTeamId, matchFormat)
       : [];
@@ -938,6 +1150,17 @@ export function TournamentView({
 
     return (
       <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-3xl mx-auto space-y-6">
+        <input
+          ref={draftSquadFileRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => {
+            if (!activeDraftTeamId) return;
+            void handleDraftSquadJsonFile(e, activeDraftTeamId, activeDraftSide);
+          }}
+        />
+
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-extrabold">
@@ -1108,7 +1331,7 @@ export function TournamentView({
               <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-sky-300">
-                    Squads (Min 11 Players Each)
+                    Squad (Min 11 Players Each)
                   </span>
                   <button
                     type="button"
@@ -1126,7 +1349,7 @@ export function TournamentView({
 
                 {showCreationSquadEditor && activeDraftTeamId && (
                   <div className="space-y-2.5 pt-2 border-t border-slate-800">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <select
                         value={activeDraftTeamId}
                         onChange={(e) => setDraftSquadTeamId(e.target.value)}
@@ -1147,17 +1370,53 @@ export function TournamentView({
                           </option>
                         ))}
                       </select>
-                      <span
-                        className={`text-xs font-bold ${
-                          activeDraftSelectedIds.length >= 11
-                            ? 'text-emerald-400'
-                            : 'text-rose-400'
-                        }`}
-                      >
-                        {activeDraftSelectedIds.length} /{' '}
-                        {activeDraftRoster.length} (Min 11)
-                      </span>
+
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => draftSquadFileRef.current?.click()}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-[11px] font-bold text-indigo-300 cursor-pointer"
+                        >
+                          📥 Pick Squad from JSON
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftSquadByTeamId((prev) => ({
+                              ...prev,
+                              [activeDraftTeamId]: [],
+                            }));
+                            setDraftSquadNotice(null);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-300 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                        <span
+                          className={`text-xs font-bold ${
+                            activeDraftSelectedIds.length >= 11
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {activeDraftSelectedIds.length} /{' '}
+                          {activeDraftRoster.length} (Min 11)
+                        </span>
+                      </div>
                     </div>
+
+                    {draftSquadNotice && (
+                      <div className="bg-indigo-500/15 border border-indigo-400/40 rounded-lg px-3 py-1.5 text-[11px] text-indigo-200 flex items-center justify-between gap-2">
+                        <span>{draftSquadNotice}</span>
+                        <button
+                          type="button"
+                          onClick={() => setDraftSquadNotice(null)}
+                          className="underline cursor-pointer"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-48 overflow-y-auto">
                       {activeDraftRoster.map((pl) => {
@@ -1348,7 +1607,7 @@ export function TournamentView({
 
                   {showCreationSquadEditor && activeDraftTeamId && (
                     <div className="space-y-2.5 pt-2 border-t border-slate-800">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <select
                           value={activeDraftTeamId}
                           onChange={(e) => setDraftSquadTeamId(e.target.value)}
@@ -1369,17 +1628,53 @@ export function TournamentView({
                             </option>
                           ))}
                         </select>
-                        <span
-                          className={`text-xs font-bold ${
-                            activeDraftSelectedIds.length >= 11
-                              ? 'text-emerald-400'
-                              : 'text-rose-400'
-                          }`}
-                        >
-                          {activeDraftSelectedIds.length} /{' '}
-                          {activeDraftRoster.length} (Min 11)
-                        </span>
+
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => draftSquadFileRef.current?.click()}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-[11px] font-bold text-indigo-300 cursor-pointer"
+                          >
+                            📥 Pick Squad from JSON
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftSquadByTeamId((prev) => ({
+                                ...prev,
+                                [activeDraftTeamId]: [],
+                              }));
+                              setDraftSquadNotice(null);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-300 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                          <span
+                            className={`text-xs font-bold ${
+                              activeDraftSelectedIds.length >= 11
+                                ? 'text-emerald-400'
+                                : 'text-rose-400'
+                            }`}
+                          >
+                            {activeDraftSelectedIds.length} /{' '}
+                            {activeDraftRoster.length} (Min 11)
+                          </span>
+                        </div>
                       </div>
+
+                      {draftSquadNotice && (
+                        <div className="bg-indigo-500/15 border border-indigo-400/40 rounded-lg px-3 py-1.5 text-[11px] text-indigo-200 flex items-center justify-between gap-2">
+                          <span>{draftSquadNotice}</span>
+                          <button
+                            type="button"
+                            onClick={() => setDraftSquadNotice(null)}
+                            className="underline cursor-pointer"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-48 overflow-y-auto">
                         {activeDraftRoster.map((pl) => {
@@ -2262,6 +2557,67 @@ export function TournamentView({
                       </div>
                     </form>
                   )}
+
+                  {(() => {
+                    const wtcSeriesGroups = Array.from(
+                      fixRows
+                        .filter((f) => f.stage === 'WTC_SERIES')
+                        .reduce((acc, f) => {
+                          const key =
+                            f.seriesLabel ??
+                            [f.teamAId, f.teamBId].sort().join('__');
+                          const list = acc.get(key) ?? [];
+                          list.push(f);
+                          acc.set(key, list);
+                          return acc;
+                        }, new Map<string, typeof fixRows>())
+                        .entries()
+                    );
+
+                    if (wtcSeriesGroups.length === 0) return null;
+
+                    return (
+                      <div className="pt-3 border-t border-slate-800/80 space-y-2">
+                        <div className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+                          Added WTC Bilateral Series ({wtcSeriesGroups.length})
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {wtcSeriesGroups.map(([key, list]) => {
+                            const done = list.filter(
+                              (x) => x.status === 'COMPLETED'
+                            ).length;
+                            return (
+                              <div
+                                key={key}
+                                className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs"
+                              >
+                                <span className="font-bold text-slate-200">
+                                  {key}
+                                </span>
+                                <span className="text-slate-400">
+                                  ({done}/{list.length} Tests)
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRemoveWtcSeries(
+                                      activeTournament.id,
+                                      key,
+                                      key
+                                    )
+                                  }
+                                  className="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 font-bold cursor-pointer"
+                                  title="Remove WTC Series"
+                                >
+                                  🗑️ Remove
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -2598,6 +2954,23 @@ export function TournamentView({
                                 )}
                               </>
                             )}
+
+                            {/* TEMPORARY: Remove stale WTC match button */}
+                            {isWtc && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRemoveStaleWtcMatch(
+                                    fix.id,
+                                    fix.matchId
+                                  )
+                                }
+                                className="px-2.5 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-bold cursor-pointer"
+                                title="Temporarily remove stale WTC match"
+                              >
+                                🗑️ Remove Match
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -2699,6 +3072,23 @@ export function TournamentView({
                     >
                       {s.status}
                     </span>
+                    {s.sourceType === 'WTC_SERIES' && s.parentTournamentId && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveWtcSeries(
+                            s.parentTournamentId!,
+                            s.seriesLabel ?? s.name,
+                            s.name
+                          );
+                        }}
+                        className="p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs cursor-pointer"
+                        title="Remove WTC Series"
+                      >
+                        🗑️
+                      </button>
+                    )}
                     {s.deletableTournamentId && (
                       <button
                         type="button"

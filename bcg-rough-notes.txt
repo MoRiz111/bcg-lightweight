@@ -1,7 +1,17 @@
 To Do :
+
+
+
+
 - t20 matches are played slowly with more wickets, need to resolve that (like 120/5, 130/3, etc)
 
 Rough : 
+
+Commit 13 : 
+Fixes :
+- the Squad selection is not properly getting reflected in billateral series playing 11 pick
+- i have removed a series from WTC, but the matches are not getting deleted from
+  WTC tournament, so need to resolve it, by adding remove match button.
 
 Commit 12 : 
 Fixes : 

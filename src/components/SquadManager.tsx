@@ -40,17 +40,112 @@ const BOWLING_STYLES: { value: BowlingStyle; label: string }[] = [
   { value: 'LWS', label: 'Left-Arm Wrist Spin (LWS)' },
 ];
 
-const PLAYER_ROLES: { value: PlayerRole; label: string; short: string }[] = [
-  { value: 'BATTER', label: 'Batter', short: 'BAT' },
-  { value: 'BATTING_ALL_ROUNDER', label: 'Batting All-Rounder', short: 'BAT-AR' },
-  { value: 'ALL_ROUNDER', label: 'All-Rounder', short: 'AR' },
-  { value: 'BOWLING_ALL_ROUNDER', label: 'Bowling All-Rounder', short: 'BOWL-AR' },
-  { value: 'WICKETKEEPER', label: 'Wicketkeeper', short: 'WK' },
-  { value: 'BOWLER', label: 'Bowler', short: 'BOWL' },
+const PLAYER_ROLES: {
+  value: PlayerRole;
+  label: string;
+  sectionLabel: string;
+  short: string;
+}[] = [
+  {
+    value: 'BATTER',
+    label: 'Batter',
+    sectionLabel: 'Batters',
+    short: 'BAT',
+  },
+  {
+    value: 'WICKETKEEPER',
+    label: 'Wicketkeeper',
+    sectionLabel: 'Wicketkeepers',
+    short: 'WK',
+  },
+  {
+    value: 'BATTING_ALL_ROUNDER',
+    label: 'Batting All-Rounder',
+    sectionLabel: 'Batting All-Rounders',
+    short: 'BAT-AR',
+  },
+  {
+    value: 'ALL_ROUNDER',
+    label: 'All-Rounder',
+    sectionLabel: 'All-Rounders',
+    short: 'AR',
+  },
+  {
+    value: 'BOWLING_ALL_ROUNDER',
+    label: 'Bowling All-Rounder',
+    sectionLabel: 'Bowling All-Rounders',
+    short: 'BOWL-AR',
+  },
+  {
+    value: 'BOWLER',
+    label: 'Bowler',
+    sectionLabel: 'Bowlers',
+    short: 'BOWL',
+  },
 ];
+
+const ROLE_SORT_ORDER: Record<PlayerRole, number> = {
+  BATTER: 0,
+  WICKETKEEPER: 1,
+  BATTING_ALL_ROUNDER: 2,
+  ALL_ROUNDER: 3,
+  BOWLING_ALL_ROUNDER: 4,
+  BOWLER: 5,
+};
 
 function shortRoleBadge(role: PlayerRole): string {
   return PLAYER_ROLES.find((r) => r.value === role)?.short ?? 'BAT';
+}
+
+type StatsModalTab =
+  | 'T20I'
+  | 'ODI'
+  | 'TEST'
+  | 'LEAGUES'
+  | 'IPL_ONLY'
+  | 'BBL_ONLY'
+  | 'ALL';
+
+function combineTwoBuckets(
+  a?: {
+    matches: number;
+    batting: ReturnType<typeof createEmptyBattingStats>;
+    bowling: ReturnType<typeof createEmptyBowlingStats>;
+  },
+  b?: {
+    matches: number;
+    batting: ReturnType<typeof createEmptyBattingStats>;
+    bowling: ReturnType<typeof createEmptyBowlingStats>;
+  }
+) {
+  const batA = a?.batting ?? createEmptyBattingStats();
+  const batB = b?.batting ?? createEmptyBattingStats();
+  const bowlA = a?.bowling ?? createEmptyBowlingStats();
+  const bowlB = b?.bowling ?? createEmptyBowlingStats();
+
+  const totalBallsBowled = bowlA.ballsBowled + bowlB.ballsBowled;
+  return {
+    matches: (a?.matches ?? 0) + (b?.matches ?? 0),
+    batting: {
+      runs: batA.runs + batB.runs,
+      balls: batA.balls + batB.balls,
+      fours: batA.fours + batB.fours,
+      sixes: batA.sixes + batB.sixes,
+      notOuts: batA.notOuts + batB.notOuts,
+      highest: Math.max(batA.highest, batB.highest),
+      thirties: batA.thirties + batB.thirties,
+      fifties: batA.fifties + batB.fifties,
+      hundreds: batA.hundreds + batB.hundreds,
+      twoHundreds: batA.twoHundreds + batB.twoHundreds,
+    },
+    bowling: {
+      runsConceded: bowlA.runsConceded + bowlB.runsConceded,
+      ballsBowled: totalBallsBowled,
+      overs: Math.floor(totalBallsBowled / 6) + (totalBallsBowled % 6) / 10,
+      maidens: bowlA.maidens + bowlB.maidens,
+      wickets: bowlA.wickets + bowlB.wickets,
+    },
+  };
 }
 
 export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
@@ -65,7 +160,6 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     'LEAGUE_ONLY' | 'ALL_TIME'
   >('LEAGUE_ONLY');
 
-  // Player JSON Import Modal state
   const [showImportPlayersModal, setShowImportPlayersModal] = useState(false);
   const [importPlayersText, setImportPlayersText] = useState('[]');
   const [importPlayersError, setImportPlayersError] = useState<string | null>(
@@ -96,6 +190,10 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
   const [statsModalPlayerId, setStatsModalPlayerId] = useState<string | null>(
     null
   );
+  const [statsModalTab, setStatsModalTab] = useState<StatsModalTab>('ALL');
+  const [showFullIntlInFranchiseModal, setShowFullIntlInFranchiseModal] =
+    useState(false);
+
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const restoreFileRef = useRef<HTMLInputElement | null>(null);
   const importPlayersFileRef = useRef<HTMLInputElement | null>(null);
@@ -134,10 +232,26 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
   const handleImportPlayersSubmit = async (rawText: string) => {
     setImportPlayersError(null);
     try {
-      const res = await importPlayersJsonNonDestructive(rawText);
+      const res = (await importPlayersJsonNonDestructive(rawText)) as {
+        addedCount: number;
+        updatedRoleCount: number;
+        skippedCount?: number;
+        unmatchedTeams?: string[];
+      };
       setShowImportPlayersModal(false);
+
+      const extras: string[] = [];
+      if (typeof res.skippedCount === 'number' && res.skippedCount > 0) {
+        extras.push(`${res.skippedCount} unchanged`);
+      }
+      if (Array.isArray(res.unmatchedTeams) && res.unmatchedTeams.length > 0) {
+        extras.push(`unmatched teams: ${res.unmatchedTeams.join(', ')}`);
+      }
+
       flashMessage(
-        `Imported players: ${res.addedCount} added, ${res.updatedRoleCount} role(s) updated (existing stats preserved).`
+        `Imported players: ${res.addedCount} added, ${res.updatedRoleCount} role(s) updated${
+          extras.length > 0 ? ` (${extras.join(' • ')})` : ' (existing stats preserved)'
+        }.`
       );
     } catch (err) {
       setImportPlayersError(
@@ -243,11 +357,33 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
 
   const activeFormatSquad = useMemo(() => {
     if (!activeTeam) return [];
-    if (isFranchiseTeam) return teamAllPlayers;
-    return teamAllPlayers.filter(
-      (p) => !p.formats || p.formats.includes(selectedFormat)
-    );
+    const base = isFranchiseTeam
+      ? teamAllPlayers
+      : teamAllPlayers.filter(
+          (p) => !p.formats || p.formats.includes(selectedFormat)
+        );
+    return [...base].sort((a, b) => {
+      const rDiff =
+        (ROLE_SORT_ORDER[a.role] ?? 99) - (ROLE_SORT_ORDER[b.role] ?? 99);
+      if (rDiff !== 0) return rDiff;
+      return a.name.localeCompare(b.name);
+    });
   }, [activeTeam, isFranchiseTeam, teamAllPlayers, selectedFormat]);
+
+  const groupedSquadSections = useMemo(() => {
+    const groups: { role: PlayerRole; label: string; players: Player[] }[] = [];
+    for (const r of PLAYER_ROLES) {
+      const matching = activeFormatSquad.filter((p) => p.role === r.value);
+      if (matching.length > 0) {
+        groups.push({
+          role: r.value,
+          label: r.sectionLabel,
+          players: matching,
+        });
+      }
+    }
+    return groups;
+  }, [activeFormatSquad]);
 
   const crossFormatImportCandidates = useMemo(() => {
     if (!activeTeam || isFranchiseTeam) return [];
@@ -505,6 +641,94 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
     const keeperDropdownPool =
       keeperCandidates.length > 0 ? keeperCandidates : activeFormatSquad;
 
+    const modalTabs: { key: StatsModalTab; label: string }[] = isFranchiseTeam
+      ? showFullIntlInFranchiseModal
+        ? [
+            {
+              key: isIplTeam ? 'IPL_ONLY' : 'BBL_ONLY',
+              label: isIplTeam ? 'IPL Only' : 'BBL Only',
+            },
+            { key: 'T20I', label: 'T20I' },
+            { key: 'ODI', label: 'ODI' },
+            { key: 'TEST', label: 'TEST' },
+            { key: 'ALL', label: 'All-Time' },
+          ]
+        : [
+            {
+              key: isIplTeam ? 'IPL_ONLY' : 'BBL_ONLY',
+              label: isIplTeam ? 'IPL Stats Only' : 'BBL Stats Only',
+            },
+          ]
+      : isTestCapableTeam
+      ? [
+          { key: 'T20I', label: 'T20I' },
+          { key: 'ODI', label: 'ODI' },
+          { key: 'TEST', label: 'TEST' },
+          { key: 'LEAGUES', label: 'T20 Leagues' },
+          { key: 'ALL', label: 'All-Time' },
+        ]
+      : [
+          { key: 'T20I', label: 'T20I' },
+          { key: 'ODI', label: 'ODI' },
+          { key: 'LEAGUES', label: 'T20 Leagues' },
+          { key: 'ALL', label: 'All-Time' },
+        ];
+
+    const modalStatsBlock = (() => {
+      if (!inspectedPlayer) return null;
+      if (statsModalTab === 'ALL') {
+        return {
+          title: 'All-Time Overall Career',
+          matches: inspectedPlayer.totalMatches ?? 0,
+          batting: inspectedPlayer.batting,
+          bowling: inspectedPlayer.bowling,
+        };
+      }
+      if (statsModalTab === 'IPL_ONLY') {
+        const ls = inspectedPlayer.leagueStats?.IPL;
+        return {
+          title: 'IPL Career Stats',
+          matches: ls?.matches ?? 0,
+          batting: ls?.batting ?? createEmptyBattingStats(),
+          bowling: ls?.bowling ?? createEmptyBowlingStats(),
+        };
+      }
+      if (statsModalTab === 'BBL_ONLY') {
+        const ls = inspectedPlayer.leagueStats?.BBL;
+        return {
+          title: 'BBL Career Stats',
+          matches: ls?.matches ?? 0,
+          batting: ls?.batting ?? createEmptyBattingStats(),
+          bowling: ls?.bowling ?? createEmptyBowlingStats(),
+        };
+      }
+      if (statsModalTab === 'LEAGUES') {
+        const combined = combineTwoBuckets(
+          inspectedPlayer.leagueStats?.IPL,
+          inspectedPlayer.leagueStats?.BBL
+        );
+        return {
+          title: 'T20 Leagues (IPL + BBL Combined)',
+          matches: combined.matches,
+          batting: combined.batting,
+          bowling: combined.bowling,
+        };
+      }
+      const fmtMap: Record<'T20I' | 'ODI' | 'TEST', MatchFormat> = {
+        T20I: 'T20',
+        ODI: 'ODI',
+        TEST: 'TEST',
+      };
+      const fmt = fmtMap[statsModalTab];
+      const fs = inspectedPlayer.formatStats?.[fmt];
+      return {
+        title: `${statsModalTab} Career Stats`,
+        matches: fs?.matches ?? 0,
+        batting: fs?.batting ?? createEmptyBattingStats(),
+        bowling: fs?.bowling ?? createEmptyBowlingStats(),
+      };
+    })();
+
     return (
       <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
         {editingPlayer && (
@@ -601,21 +825,39 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
           </div>
         )}
 
-        {inspectedPlayer && (
+        {inspectedPlayer && modalStatsBlock && (
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
             <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-lg font-extrabold text-white">
-                    {inspectedPlayer.name}
-                  </h3>
-                  <div className="text-xs text-slate-400 mt-0.5">
-                    {inspectedPlayer.role} • {inspectedPlayer.bowlingStyle ?? 'RM'}
+                <div className="flex items-center gap-3">
+                  <TeamLogo
+                    teamId={activeTeam.id}
+                    shortName={activeTeam.shortName}
+                    size="lg"
+                  />
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-lg font-extrabold text-white">
+                        {inspectedPlayer.name}
+                      </h3>
+                      {inspectedPlayer.isOverseas && (
+                        <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-xs font-bold">
+                          ✈ OS
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      {inspectedPlayer.role} •{' '}
+                      {inspectedPlayer.bowlingStyle ?? 'RM'}
+                      {!isFranchiseTeam && inspectedPlayer.formats && (
+                        <> • Squads: {inspectedPlayer.formats.join(', ')}</>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <button
                   onClick={() => setStatsModalPlayerId(null)}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
                 >
                   ✕ Close
                 </button>
@@ -636,25 +878,195 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                 </div>
               )}
 
-              <div className="grid grid-cols-3 gap-2 text-xs bg-slate-950 p-3 rounded-xl border border-slate-800">
-                <div>
-                  <span className="text-slate-500 block">Runs</span>
-                  <span className="font-bold text-emerald-400">
-                    {inspectedPlayer.batting.runs}
+              {isFranchiseTeam && (
+                <div className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                  <span className="text-slate-400">
+                    {showFullIntlInFranchiseModal
+                      ? 'Viewing Full All-Time / International Profile'
+                      : `Showing ${activeLeague} Stats Only`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showFullIntlInFranchiseModal;
+                      setShowFullIntlInFranchiseModal(next);
+                      setStatsModalTab(
+                        next
+                          ? 'ALL'
+                          : isIplTeam
+                          ? 'IPL_ONLY'
+                          : 'BBL_ONLY'
+                      );
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold cursor-pointer"
+                  >
+                    {showFullIntlInFranchiseModal
+                      ? `Back to ${activeLeague} Only`
+                      : 'Show Full All-Time / Intl Profile'}
+                  </button>
+                </div>
+              )}
+
+              {modalTabs.length > 1 && (
+                <div
+                  className={`grid gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 ${
+                    modalTabs.length === 5 ? 'grid-cols-5' : 'grid-cols-4'
+                  }`}
+                >
+                  {modalTabs.map((tab) => (
+                    <button
+                      key={tab.key}
+                      onClick={() => setStatsModalTab(tab.key)}
+                      className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                        statsModalTab === tab.key
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs uppercase tracking-wider font-bold text-emerald-400">
+                    {modalStatsBlock.title} — Batting
+                  </span>
+                  <span className="text-xs text-slate-400 font-semibold">
+                    {modalStatsBlock.matches} Matches
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-500 block">Wickets</span>
-                  <span className="font-bold text-sky-400">
-                    {inspectedPlayer.bowling.wickets}
-                  </span>
+                {(() => {
+                  const b = modalStatsBlock.batting;
+                  const estimatedInnings =
+                    b.balls > 0 || b.runs > 0 || b.notOuts > 0
+                      ? Math.max(b.notOuts, modalStatsBlock.matches)
+                      : 0;
+                  const dismissals = Math.max(0, estimatedInnings - b.notOuts);
+                  const avg =
+                    dismissals > 0
+                      ? (b.runs / dismissals).toFixed(2)
+                      : b.runs > 0
+                      ? b.runs.toFixed(2)
+                      : '0.00';
+                  const sr =
+                    b.balls > 0
+                      ? ((b.runs / b.balls) * 100).toFixed(2)
+                      : '0.00';
+
+                  return (
+                    <div className="grid grid-cols-4 gap-2.5 text-xs pt-1">
+                      <div>
+                        <span className="text-slate-500 block">Runs</span>
+                        <span className="font-bold text-emerald-400 text-sm">
+                          {b.runs}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Balls</span>
+                        <span className="font-bold text-white">{b.balls}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Highest</span>
+                        <span className="font-bold text-white">
+                          {b.highest}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Average</span>
+                        <span className="font-bold text-white">{avg}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Strike Rate</span>
+                        <span className="font-bold text-white">{sr}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">4s / 6s</span>
+                        <span className="font-bold text-white">
+                          {b.fours} / {b.sixes}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">30s / 50s</span>
+                        <span className="font-bold text-white">
+                          {b.thirties} / {b.fifties}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">100s / 200s</span>
+                        <span className="font-bold text-white">
+                          {b.hundreds} / {b.twoHundreds}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-2">
+                <div className="text-xs uppercase tracking-wider font-bold text-sky-400">
+                  {modalStatsBlock.title} — Bowling
                 </div>
-                <div>
-                  <span className="text-slate-500 block">Matches</span>
-                  <span className="font-bold text-white">
-                    {inspectedPlayer.totalMatches ?? 0}
-                  </span>
-                </div>
+                {(() => {
+                  const bw = modalStatsBlock.bowling;
+                  const oversStr = `${Math.floor(bw.ballsBowled / 6)}.${
+                    bw.ballsBowled % 6
+                  }`;
+                  const trueOvers = bw.ballsBowled / 6;
+                  const econ =
+                    trueOvers > 0
+                      ? (bw.runsConceded / trueOvers).toFixed(2)
+                      : '0.00';
+                  const bAvg =
+                    bw.wickets > 0
+                      ? (bw.runsConceded / bw.wickets).toFixed(2)
+                      : '-';
+                  const bSr =
+                    bw.wickets > 0
+                      ? (bw.ballsBowled / bw.wickets).toFixed(1)
+                      : '-';
+
+                  return (
+                    <div className="grid grid-cols-4 gap-2.5 text-xs pt-1">
+                      <div>
+                        <span className="text-slate-500 block">Wickets</span>
+                        <span className="font-bold text-sky-400 text-sm">
+                          {bw.wickets}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Overs</span>
+                        <span className="font-bold text-white">{oversStr}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Runs</span>
+                        <span className="font-bold text-white">
+                          {bw.runsConceded}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Economy</span>
+                        <span className="font-bold text-white">{econ}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Average</span>
+                        <span className="font-bold text-white">{bAvg}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Strike Rate</span>
+                        <span className="font-bold text-white">{bSr}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Maidens</span>
+                        <span className="font-bold text-white">
+                          {bw.maidens}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -863,6 +1275,15 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               size="lg"
             />
             <div>
+              <div className="text-xs uppercase tracking-wider text-emerald-400 font-bold">
+                {isIplTeam
+                  ? 'IPL'
+                  : isBblTeam
+                  ? 'BBL'
+                  : isTestCapableTeam
+                  ? 'ICC Full Member'
+                  : 'ICC Associate Nation'}
+              </div>
               <h1 className="text-2xl font-extrabold">{activeTeam.name}</h1>
             </div>
           </div>
@@ -894,19 +1315,24 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               availableIntlFormats.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
             }`}
           >
-            {availableIntlFormats.map((fmt) => (
-              <button
-                key={fmt}
-                onClick={() => setSelectedFormat(fmt)}
-                className={`py-2.5 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer ${
-                  selectedFormat === fmt
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {fmt} Squad
-              </button>
-            ))}
+            {availableIntlFormats.map((fmt) => {
+              const count = teamAllPlayers.filter(
+                (p) => !p.formats || p.formats.includes(fmt)
+              ).length;
+              return (
+                <button
+                  key={fmt}
+                  onClick={() => setSelectedFormat(fmt)}
+                  className={`py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                    selectedFormat === fmt
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {fmt} Squad ({count})
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-3">
@@ -914,7 +1340,8 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               Scope:{' '}
               {franchiseStatScope === 'LEAGUE_ONLY'
                 ? `${activeLeague} Only`
-                : 'All-Time'}
+                : 'All-Time'}{' '}
+              ({activeFormatSquad.length})
             </span>
             <div className="flex gap-1.5">
               <button
@@ -956,7 +1383,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Captain --</option>
               {activeFormatSquad.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {p.name} ({shortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -975,7 +1402,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Vice-Captain --</option>
               {activeFormatSquad.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {p.name} ({shortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -994,7 +1421,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
               <option value="">-- Select Wicketkeeper --</option>
               {keeperDropdownPool.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {p.name} ({shortRoleBadge(p.role)})
                 </option>
               ))}
             </select>
@@ -1002,69 +1429,193 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-          <div className="divide-y divide-slate-800/70">
-            {activeFormatSquad.map((p) => {
-              const linkedCount = (p.linkedPlayerIds ?? []).length;
-              const bucket = isFranchiseTeam
-                ? franchiseStatScope === 'LEAGUE_ONLY' && activeLeague
-                  ? p.leagueStats?.[activeLeague]
-                  : {
-                      matches: p.totalMatches ?? 0,
-                      batting: p.batting,
-                      bowling: p.bowling,
-                    }
-                : p.formatStats?.[selectedFormat];
-              const bat = bucket?.batting ?? createEmptyBattingStats();
-              const bowl = bucket?.bowling ?? createEmptyBowlingStats();
+          <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+            <span className="font-bold text-sm text-slate-100">
+              {isFranchiseTeam
+                ? `Full Roster (${activeFormatSquad.length} Players)`
+                : `${selectedFormat} Roster (${activeFormatSquad.length} Players)`}
+            </span>
+            <span className="text-[11px] text-slate-400">
+              Sorted &amp; grouped by role • Click any player for full career stats
+            </span>
+          </div>
 
-              return (
-                <div
-                  key={p.id}
-                  onClick={() => setStatsModalPlayerId(p.id)}
-                  className="p-3.5 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-800/50 cursor-pointer"
-                >
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-sm text-white">{p.name}</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
-                      {shortRoleBadge(p.role)}
-                    </span>
-                    {linkedCount > 0 && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 font-bold">
-                        🔗 Linked ({linkedCount})
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 text-xs">
-                    <span className="text-emerald-400 font-bold">
-                      {bat.runs} R
-                    </span>
-                    <span className="text-sky-400 font-bold">
-                      {bowl.wickets} W
-                    </span>
-                    <div
-                      className="flex gap-1.5"
-                      onClick={(e) => e.stopPropagation()}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs sm:text-sm text-left">
+              <thead className="text-[11px] uppercase bg-slate-950/60 text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2.5 px-4">Player</th>
+                  <th className="py-2.5 px-2 text-right">Mat</th>
+                  <th className="py-2.5 px-2 text-right">Runs</th>
+                  <th className="py-2.5 px-2 text-right">Avg</th>
+                  <th className="py-2.5 px-2 text-right">SR</th>
+                  <th className="py-2.5 px-2 text-right">Wkts</th>
+                  <th className="py-2.5 px-2 text-right">Econ</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {groupedSquadSections.map((section) => (
+                  <>
+                    <tr
+                      key={`sec_${section.role}`}
+                      className="bg-slate-950/90 border-t-2 border-slate-800"
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditPlayer(p)}
-                        className="px-2 py-1 rounded bg-sky-500/15 text-sky-300 text-[11px] font-semibold cursor-pointer"
+                      <td
+                        colSpan={8}
+                        className="py-2 px-4 text-[11px] uppercase tracking-wider font-extrabold text-emerald-300"
                       >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveFromSquad(p)}
-                        disabled={activeFormatSquad.length <= 11}
-                        className="px-2 py-1 rounded bg-rose-500/15 disabled:opacity-30 text-rose-300 text-[11px] font-semibold cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                        {section.label} ({section.players.length})
+                      </td>
+                    </tr>
+                    {section.players.map((p) => {
+                      const isCap = p.id === activeLeadership.captainId;
+                      const isVc = p.id === activeLeadership.viceCaptainId;
+                      const isWk = p.id === activeLeadership.wicketkeeperId;
+                      const linkedCount = (p.linkedPlayerIds ?? []).length;
+
+                      const bucket = isFranchiseTeam
+                        ? franchiseStatScope === 'LEAGUE_ONLY' && activeLeague
+                          ? p.leagueStats?.[activeLeague]
+                          : {
+                              matches: p.totalMatches ?? 0,
+                              batting: p.batting,
+                              bowling: p.bowling,
+                            }
+                        : p.formatStats?.[selectedFormat];
+
+                      const bat = bucket?.batting ?? createEmptyBattingStats();
+                      const bowl = bucket?.bowling ?? createEmptyBowlingStats();
+                      const matCount = bucket?.matches ?? 0;
+
+                      const estInn =
+                        bat.balls > 0 || bat.runs > 0 || bat.notOuts > 0
+                          ? Math.max(bat.notOuts, matCount)
+                          : 0;
+                      const dism = Math.max(0, estInn - bat.notOuts);
+                      const avg =
+                        dism > 0
+                          ? (bat.runs / dism).toFixed(1)
+                          : bat.runs > 0
+                          ? bat.runs.toFixed(1)
+                          : '-';
+                      const sr =
+                        bat.balls > 0
+                          ? ((bat.runs / bat.balls) * 100).toFixed(1)
+                          : '-';
+                      const trueOv = bowl.ballsBowled / 6;
+                      const econ =
+                        trueOv > 0
+                          ? (bowl.runsConceded / trueOv).toFixed(2)
+                          : '-';
+
+                      return (
+                        <tr
+                          key={p.id}
+                          onClick={() => {
+                            setStatsModalPlayerId(p.id);
+                            if (isFranchiseTeam) {
+                              const wantFull = franchiseStatScope === 'ALL_TIME';
+                              setShowFullIntlInFranchiseModal(wantFull);
+                              setStatsModalTab(
+                                wantFull
+                                  ? 'ALL'
+                                  : isIplTeam
+                                  ? 'IPL_ONLY'
+                                  : 'BBL_ONLY'
+                              );
+                            } else {
+                              const mapFmt: Record<MatchFormat, StatsModalTab> = {
+                                T20: 'T20I',
+                                ODI: 'ODI',
+                                TEST: 'TEST',
+                              };
+                              setStatsModalTab(mapFmt[selectedFormat]);
+                            }
+                          }}
+                          className="hover:bg-slate-800/60 cursor-pointer transition"
+                        >
+                          <td className="py-2.5 px-4">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-slate-100">
+                                {p.name}
+                              </span>
+                              {p.isOverseas && (
+                                <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
+                                  ✈ OS
+                                </span>
+                              )}
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
+                                {shortRoleBadge(p.role)}
+                                {p.bowlingStyle ? ` • ${p.bowlingStyle}` : ''}
+                              </span>
+                              {linkedCount > 0 && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 font-bold">
+                                  🔗 Linked ({linkedCount})
+                                </span>
+                              )}
+                              {isCap && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[10px] font-bold">
+                                  C
+                                </span>
+                              )}
+                              {isVc && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 border border-amber-500/30 text-[10px] font-bold">
+                                  VC
+                                </span>
+                              )}
+                              {isWk && (
+                                <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
+                                  🧤
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-400">
+                            {matCount}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-bold text-emerald-400">
+                            {bat.runs}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-300">
+                            {avg}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-300">
+                            {sr}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-bold text-sky-400">
+                            {bowl.wickets}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-300">
+                            {econ}
+                          </td>
+                          <td
+                            className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditPlayer(p)}
+                              className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFromSquad(p)}
+                              disabled={activeFormatSquad.length <= 11}
+                              className="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 disabled:opacity-30 text-rose-300 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -1268,7 +1819,7 @@ export function SquadManager({ teams, players, onBack }: SquadManagerProps) {
                     : team.isTestNation === false
                     ? 'Associate'
                     : 'International'}{' '}
-                  • {count} Players
+                  - {count} Players
                 </div>
               </div>
             </button>

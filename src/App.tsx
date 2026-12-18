@@ -244,6 +244,16 @@ export default function App() {
     }
   };
 
+  const runWithBusyLock = async (label: string, fn: () => Promise<void>) => {
+    if (simBusyLabel) return;
+    setSimBusyLabel(label);
+    try {
+      await fn();
+    } finally {
+      setSimBusyLabel(null);
+    }
+  };
+
   const handleReplayActiveMatch = async (matchId: string) => {
     const ok = window.confirm(
       'Replay this match from Ball 1? Recorded stats and standings impact from this match will be rolled back and recalculated.'
@@ -842,16 +852,6 @@ export default function App() {
       }
     }
     setSwapBatterSource(null);
-  };
-
-  const runWithBusyLock = async (label: string, fn: () => Promise<void>) => {
-    if (simBusyLabel) return;
-    setSimBusyLabel(label);
-    try {
-      await fn();
-    } finally {
-      setSimBusyLabel(null);
-    }
   };
 
   const handleExitMatch = () => {
@@ -1588,7 +1588,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Current Bowler & Previous Over Bowler Side-by-Side */}
               <div className={`rounded-xl p-4 space-y-2.5 ${matchCardClass}`}>
                 <div className="text-xs uppercase text-slate-400 font-semibold">
                   Bowling Spell

@@ -27,7 +27,7 @@ export interface FixtureSetupContext {
   teamAId: string;
   teamBId: string;
   format: MatchFormat;
-  tournament: Tournament;
+  tournament: Tournament & { squadByTeamId?: Record<string, string[]> };
   tournamentMatches: Match[];
   isKnockout?: boolean;
   allowGroupTie?: boolean;
@@ -43,6 +43,113 @@ interface MatchSetupProps {
   fixtureContext?: FixtureSetupContext;
   onMatchStarted: (matchId: string) => void;
   onCancel: () => void;
+}
+
+interface XiImportResult {
+  selectedIds: string[];
+  matchedCount: number;
+  missingNames: string[];
+}
+
+function normalizeXiName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function resolvePlayingXiFromJson(
+  rawJson: string,
+  team: Team | undefined,
+  teamSquad: Player[],
+  side: 'A' | 'B'
+): XiImportResult {
+  const parsed: unknown = JSON.parse(rawJson);
+  const byId = new Map(teamSquad.map((p) => [p.id, p]));
+  const byName = new Map(teamSquad.map((p) => [normalizeXiName(p.name), p]));
+
+  let tokens: string[] = [];
+  const backupIdToName = new Map<string, string>();
+
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const obj = parsed as {
+      teamA?: string[];
+      teamB?: string[];
+      players?: Array<{ id?: string; name?: string }>;
+      matches?: Array<{ playingXIA?: string[]; playingXIB?: string[] }>;
+    };
+
+    if (Array.isArray(obj.players)) {
+      for (const p of obj.players) {
+        if (p?.id && p?.name) backupIdToName.set(p.id, p.name);
+      }
+    }
+
+    if (side === 'A' && Array.isArray(obj.teamA)) tokens = obj.teamA;
+    else if (side === 'B' && Array.isArray(obj.teamB)) tokens = obj.teamB;
+    else if (Array.isArray(obj.matches) && obj.matches[0]) {
+      tokens =
+        (side === 'A' ? obj.matches[0].playingXIA : obj.matches[0].playingXIB) ??
+        [];
+    } else if (Array.isArray(obj.players)) {
+      tokens = obj.players.map((p) => p.id ?? p.name ?? '').filter(Boolean);
+    }
+  } else if (Array.isArray(parsed)) {
+    const first = parsed[0];
+    if (typeof first === 'string') {
+      tokens = parsed as string[];
+    } else if (first && typeof first === 'object' && team) {
+      const entries = parsed as Array<{
+        teamId?: string;
+        shortName?: string;
+        teamName?: string;
+        players?: Array<{ id?: string; name?: string }>;
+      }>;
+      const matchEntry =
+        entries.find((e) => e.teamId && e.teamId === team.id) ??
+        entries.find(
+          (e) =>
+            e.shortName &&
+            e.shortName.toLowerCase() === team.shortName.toLowerCase()
+        ) ??
+        entries.find(
+          (e) =>
+            e.teamName &&
+            e.teamName.toLowerCase() === team.name.toLowerCase()
+        );
+      tokens = (matchEntry?.players ?? [])
+        .map((p) => p.id ?? p.name ?? '')
+        .filter(Boolean);
+    }
+  }
+
+  const selectedIds: string[] = [];
+  const seen = new Set<string>();
+  const missingNames: string[] = [];
+
+  for (const token of tokens) {
+    const trimmed = token.trim();
+    if (!trimmed) continue;
+
+    const translatedName = backupIdToName.get(trimmed);
+    const player =
+      byId.get(trimmed) ??
+      (translatedName ? byName.get(normalizeXiName(translatedName)) : undefined) ??
+      byName.get(normalizeXiName(trimmed));
+
+    if (!player) {
+      missingNames.push(translatedName ?? trimmed);
+      continue;
+    }
+    if (seen.has(player.id)) continue;
+
+    seen.add(player.id);
+    selectedIds.push(player.id);
+    if (selectedIds.length === 11) break;
+  }
+
+  return {
+    selectedIds,
+    matchedCount: selectedIds.length,
+    missingNames,
+  };
 }
 
 const SAMPLE_JSON_TEMPLATE = `{
@@ -108,6 +215,7 @@ export function MatchSetup({
   const [tossSummary, setTossSummary] = useState<string | null>(null);
   const [isFlippingToss, setIsFlippingToss] = useState(false);
   const [simActionLabel, setSimActionLabel] = useState<string | null>(null);
+  const [xiImportNotice, setXiImportNotice] = useState<string | null>(null);
 
   const [xiA, setXiA] = useState<string[]>([]);
   const [xiB, setXiB] = useState<string[]>([]);
@@ -121,6 +229,8 @@ export function MatchSetup({
   const [keeperB, setKeeperB] = useState<string>('');
 
   const skipNextResetRef = useRef(false);
+  const xiFileRefA = useRef<HTMLInputElement | null>(null);
+  const xiFileRefB = useRef<HTMLInputElement | null>(null);
 
   const [selectedActionPlayerA, setSelectedActionPlayerA] = useState<
     string | null
@@ -169,14 +279,20 @@ export function MatchSetup({
   const maxOverseasA = isTeamAIpl ? 4 : isTeamABbl ? 3 : undefined;
   const maxOverseasB = isTeamBIpl ? 4 : isTeamBBbl ? 3 : undefined;
 
+  const resolveRestrictedSquad = (tid: string, allTeamPlayers: Player[]) => {
+    const restrictedIds = fixtureContext?.tournament.squadByTeamId?.[tid];
+    if (!Array.isArray(restrictedIds) || restrictedIds.length === 0) {
+      return null;
+    }
+    const idSet = new Set(restrictedIds);
+    const restricted = allTeamPlayers.filter((p) => idSet.has(p.id));
+    return restricted.length > 0 ? restricted : null;
+  };
+
   const squadA = useMemo(() => {
     const all = players.filter((p) => p.teamId === teamAId);
-    const restrictedIds = fixtureContext?.tournament.squadByTeamId?.[teamAId];
-    if (restrictedIds && restrictedIds.length >= 11) {
-      const idSet = new Set(restrictedIds);
-      const restricted = all.filter((p) => idSet.has(p.id));
-      if (restricted.length >= 11) return restricted;
-    }
+    const restricted = resolveRestrictedSquad(teamAId, all);
+    if (restricted) return restricted;
     if (isTeamAIpl || isTeamABbl) return all;
     const fmtFiltered = all.filter(
       (p) => !p.formats || p.formats.includes(format)
@@ -186,12 +302,8 @@ export function MatchSetup({
 
   const squadB = useMemo(() => {
     const all = players.filter((p) => p.teamId === teamBId);
-    const restrictedIds = fixtureContext?.tournament.squadByTeamId?.[teamBId];
-    if (restrictedIds && restrictedIds.length >= 11) {
-      const idSet = new Set(restrictedIds);
-      const restricted = all.filter((p) => idSet.has(p.id));
-      if (restricted.length >= 11) return restricted;
-    }
+    const restricted = resolveRestrictedSquad(teamBId, all);
+    if (restricted) return restricted;
     if (isTeamBIpl || isTeamBBbl) return all;
     const fmtFiltered = all.filter(
       (p) => !p.formats || p.formats.includes(format)
@@ -418,6 +530,77 @@ export function MatchSetup({
     setSelectedActionPlayerB(null);
     setSwapSourceB(null);
   }, [teamBId, format, players.length, squadB]);
+
+  const applyImportedXi = (
+    side: 'A' | 'B',
+    selectedIds: string[],
+    squad: Player[],
+    leadership: { capId?: string; vcId?: string; wkId?: string }
+  ) => {
+    const bowlers = selectedIds
+      .map((id) => squad.find((p) => p.id === id))
+      .filter(
+        (p): p is Player =>
+          Boolean(p) &&
+          (p!.role === 'BOWLER' || p!.role === 'BOWLING_ALL_ROUNDER')
+      );
+    const b1 = bowlers[0]?.id ?? selectedIds[selectedIds.length - 1] ?? '';
+    const b2 = bowlers[1]?.id ?? selectedIds[selectedIds.length - 2] ?? '';
+    const wk =
+      (leadership.wkId && selectedIds.includes(leadership.wkId)
+        ? leadership.wkId
+        : selectedIds.find((id) => {
+            const p = squad.find((pl) => pl.id === id);
+            return Boolean(p && (p.role === 'WICKETKEEPER' || p.isWicketkeeper));
+          })) ?? '';
+    const cap =
+      (leadership.capId && selectedIds.includes(leadership.capId)
+        ? leadership.capId
+        : selectedIds[0]) ?? '';
+
+    if (side === 'A') {
+      setXiA(selectedIds);
+      setCaptainA(cap);
+      setOpenBowlersA([b1, b2]);
+      setKeeperA(wk);
+      setSelectedActionPlayerA(null);
+      setSwapSourceA(null);
+    } else {
+      setXiB(selectedIds);
+      setCaptainB(cap);
+      setOpenBowlersB([b1, b2]);
+      setKeeperB(wk);
+      setSelectedActionPlayerB(null);
+      setSwapSourceB(null);
+    }
+  };
+
+  const handleImportXiFile = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    side: 'A' | 'B',
+    team: Team | undefined,
+    squad: Player[],
+    leadership: { capId?: string; vcId?: string; wkId?: string }
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const res = resolvePlayingXiFromJson(text, team, squad, side);
+      applyImportedXi(side, res.selectedIds, squad, leadership);
+      setXiImportNotice(
+        res.missingNames.length > 0
+          ? `${team?.shortName ?? `Team ${side}`}: selected ${res.matchedCount}/11 (missing: ${res.missingNames.join(', ')})`
+          : `${team?.shortName ?? `Team ${side}`}: selected ${res.matchedCount}/11 from ${file.name}`
+      );
+    } catch (err) {
+      setXiImportNotice(
+        err instanceof Error ? err.message : 'Invalid XI JSON file.'
+      );
+    }
+  };
 
   const swapBothSidesPreservingXIs = () => {
     skipNextResetRef.current = true;
@@ -760,6 +943,8 @@ export function MatchSetup({
   }, [playerFormMap]);
 
   const renderSquadColumn = (
+    side: 'A' | 'B',
+    fileInputRef: React.RefObject<HTMLInputElement | null>,
     label: string,
     teamId: string,
     teamObj: Team | undefined,
@@ -823,6 +1008,16 @@ export function MatchSetup({
 
     return (
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) =>
+            void handleImportXiFile(e, side, teamObj, squad, leadership)
+          }
+        />
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <TeamLogo
@@ -883,7 +1078,26 @@ export function MatchSetup({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-[11px] font-bold text-indigo-300 cursor-pointer"
+            >
+              📥 Import XI JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedXI([]);
+                setActiveKeeperId('');
+                setActionPlayerId(null);
+                setSwapSourceId(null);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-300 cursor-pointer"
+            >
+              Clear
+            </button>
             {maxOverseas !== undefined && (
               <span
                 className={`px-2 py-1 rounded-lg text-[11px] font-bold ${
@@ -1314,6 +1528,19 @@ export function MatchSetup({
         </div>
       </div>
 
+      {xiImportNotice && (
+        <div className="bg-indigo-500/15 border border-indigo-400/40 text-indigo-200 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2">
+          <span>{xiImportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setXiImportNotice(null)}
+            className="text-[11px] underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {importSuccess && (
         <div className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 px-4 py-2.5 rounded-xl text-xs font-semibold">
           {importSuccess}
@@ -1447,6 +1674,8 @@ export function MatchSetup({
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {renderSquadColumn(
+          'A',
+          xiFileRefA,
           'Batting First (Team A)',
           teamAId,
           teamAObj,
@@ -1469,6 +1698,8 @@ export function MatchSetup({
           setSwapSourceA
         )}
         {renderSquadColumn(
+          'B',
+          xiFileRefB,
           'Bowling First (Team B)',
           teamBId,
           teamBObj,

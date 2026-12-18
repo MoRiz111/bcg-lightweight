@@ -378,30 +378,95 @@ export async function importPlayersJsonNonDestructive(
 ): Promise<{
   addedCount: number;
   updatedRoleCount: number;
+  skippedCount: number;
+  unmatchedTeams: string[];
 }> {
   const parsed = JSON.parse(rawJson);
-  const incomingList: Partial<Player>[] = Array.isArray(parsed)
+
+  type IncomingPlayerEntry = Partial<Player> & {
+    teamId?: string;
+    formats?: MatchFormat[];
+  };
+  type SquadWrapperEntry = {
+    teamId?: string;
+    teamName?: string;
+    shortName?: string;
+    format?: MatchFormat;
+    players?: IncomingPlayerEntry[];
+  };
+
+  const rawItems: unknown[] = Array.isArray(parsed)
     ? parsed
+    : Array.isArray(parsed?.teams)
+    ? parsed.teams
     : Array.isArray(parsed?.players)
     ? parsed.players
     : [];
 
-  if (incomingList.length === 0) {
-    throw new Error('JSON must contain an array of players.');
+  if (rawItems.length === 0) {
+    throw new Error('JSON must contain an array of players or squad entries.');
   }
 
   let addedCount = 0;
   let updatedRoleCount = 0;
+  let skippedCount = 0;
+  const unmatchedTeams: string[] = [];
 
   await db.transaction('rw', db.teams, db.players, async () => {
     const [allTeams, existingPlayers] = await Promise.all([
       db.teams.toArray(),
       db.players.toArray(),
     ]);
-    const validTeamIds = new Set(allTeams.map((t) => t.id));
+
     const playerMap = new Map<string, Player>(
       existingPlayers.map((p) => [p.id, structuredClone(p)])
     );
+
+    const resolveTeam = (entry: {
+      teamId?: string;
+      shortName?: string;
+      teamName?: string;
+    }): Team | undefined =>
+      allTeams.find((t) => entry.teamId && t.id === entry.teamId) ??
+      allTeams.find(
+        (t) =>
+          entry.shortName &&
+          t.shortName.trim().toLowerCase() === entry.shortName.trim().toLowerCase()
+      ) ??
+      allTeams.find(
+        (t) =>
+          entry.teamName &&
+          t.name.trim().toLowerCase() === entry.teamName.trim().toLowerCase()
+      );
+
+    const flattened: Array<{
+      team: Team;
+      format?: MatchFormat;
+      player: IncomingPlayerEntry;
+    }> = [];
+
+    for (const item of rawItems) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as SquadWrapperEntry & IncomingPlayerEntry;
+
+      if (Array.isArray(obj.players)) {
+        const team = resolveTeam(obj);
+        if (!team) {
+          unmatchedTeams.push(obj.teamId ?? obj.shortName ?? obj.teamName ?? 'unknown');
+          continue;
+        }
+        for (const p of obj.players) {
+          flattened.push({ team, format: obj.format, player: p });
+        }
+      } else {
+        const team = resolveTeam(obj);
+        if (!team) {
+          unmatchedTeams.push(obj.teamId ?? obj.shortName ?? obj.teamName ?? 'unknown');
+          continue;
+        }
+        flattened.push({ team, format: obj.formats?.[0], player: obj });
+      }
+    }
 
     const differentiableRoles = new Set<PlayerRole>([
       'BATTING_ALL_ROUNDER',
@@ -409,16 +474,19 @@ export async function importPlayersJsonNonDestructive(
       'ALL_ROUNDER',
     ]);
 
-    for (let i = 0; i < incomingList.length; i++) {
-      const inc = incomingList[i];
-      if (!inc?.name?.trim() || !inc.teamId || !validTeamIds.has(inc.teamId)) {
-        continue;
-      }
+    for (let i = 0; i < flattened.length; i++) {
+      const { team, format, player: inc } = flattened[i];
+      if (!inc?.name?.trim()) continue;
+
+      const isFranchise =
+        team.category === 'IPL' ||
+        team.category === 'BBL' ||
+        team.id.startsWith('ipl_') ||
+        team.id.startsWith('bbl_');
 
       const normName = normalizePlayerName(inc.name);
       const existingSameTeam = Array.from(playerMap.values()).find(
-        (p) =>
-          p.teamId === inc.teamId && normalizePlayerName(p.name) === normName
+        (p) => p.teamId === team.id && normalizePlayerName(p.name) === normName
       );
 
       if (existingSameTeam) {
@@ -432,9 +500,18 @@ export async function importPlayersJsonNonDestructive(
           changed = true;
           updatedRoleCount += 1;
         }
-        if (Array.isArray(inc.formats) && inc.formats.length > 0) {
+        const incomingFormats =
+          Array.isArray(inc.formats) && inc.formats.length > 0
+            ? inc.formats
+            : format && !isFranchise
+            ? [format]
+            : [];
+        if (incomingFormats.length > 0 && !isFranchise) {
           const mergedFmts = Array.from(
-            new Set<MatchFormat>([...(existingSameTeam.formats ?? []), ...inc.formats])
+            new Set<MatchFormat>([
+              ...(existingSameTeam.formats ?? []),
+              ...incomingFormats,
+            ])
           );
           if (mergedFmts.length !== (existingSameTeam.formats ?? []).length) {
             existingSameTeam.formats = mergedFmts;
@@ -443,15 +520,26 @@ export async function importPlayersJsonNonDestructive(
         }
         if (changed) {
           playerMap.set(existingSameTeam.id, existingSameTeam);
+        } else {
+          skippedCount += 1;
         }
       } else {
         const newId =
           inc.id && !playerMap.has(inc.id)
             ? inc.id
-            : `${inc.teamId}_imp_${Date.now()}_${i}`;
+            : `${team.id}_imp_${Date.now()}_${i}`;
+
+        const formatsToAssign = isFranchise
+          ? ['T20' as MatchFormat]
+          : Array.isArray(inc.formats) && inc.formats.length > 0
+          ? inc.formats
+          : format
+          ? [format]
+          : undefined;
+
         const created = createEmptyPlayer(
           newId,
-          inc.teamId,
+          team.id,
           inc.name.trim(),
           inc.role ?? 'BATTER',
           {
@@ -461,7 +549,7 @@ export async function importPlayersJsonNonDestructive(
             isWicketkeeper:
               Boolean(inc.isWicketkeeper) || inc.role === 'WICKETKEEPER',
             isOverseas: Boolean(inc.isOverseas),
-            formats: inc.formats,
+            formats: formatsToAssign,
           }
         );
         playerMap.set(created.id, created);
@@ -473,7 +561,7 @@ export async function importPlayersJsonNonDestructive(
     await db.players.bulkPut(Array.from(playerMap.values()));
   });
 
-  return { addedCount, updatedRoleCount };
+  return { addedCount, updatedRoleCount, skippedCount, unmatchedTeams };
 }
 
 export async function exportDatabaseBackupJson(): Promise<string> {

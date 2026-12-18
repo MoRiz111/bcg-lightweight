@@ -1,0 +1,54 @@
+[
+  {
+    "teamId": "team_aus",
+    "teamName": "Australia",
+    "shortName": "AUS",
+    "format": "TEST",
+    "captain": "Pat Cummins",
+    "viceCaptain": "Steve Smith",
+    "wicketkeeper": "Alex Carey",
+    "players": [
+      { "name": "Pat Cummins", "role": "BOWLER", "bowlingStyle": "RF", "isCaptain": true },
+      { "name": "Steve Smith", "role": "BATTER", "bowlingStyle": "LB", "isViceCaptain": true },
+      { "name": "Scott Boland", "role": "BOWLER", "bowlingStyle": "RFM" },
+      { "name": "Alex Carey", "role": "WICKETKEEPER", "bowlingStyle": "RM", "isWicketkeeper": true },
+      { "name": "Cameron Green", "role": "ALL_ROUNDER", "bowlingStyle": "RFM" },
+      { "name": "Josh Hazlewood", "role": "BOWLER", "bowlingStyle": "RFM" },
+      { "name": "Travis Head", "role": "BATTING_ALL_ROUNDER", "bowlingStyle": "OB" },
+      { "name": "Josh Inglis", "role": "WICKETKEEPER", "bowlingStyle": "RM", "isWicketkeeper": true },
+      { "name": "Marnus Labuschagne", "role": "BATTING_ALL_ROUNDER", "bowlingStyle": "LB" },
+      { "name": "Nathan Lyon", "role": "BOWLER", "bowlingStyle": "OB" },
+      { "name": "Matt Renshaw", "role": "BATTER", "bowlingStyle": "OB" },
+      { "name": "Mitchell Starc", "role": "BOWLER", "bowlingStyle": "LF" },
+      { "name": "Jake Weatherald", "role": "BATTER", "bowlingStyle": "RM" },
+      { "name": "Beau Webster", "role": "ALL_ROUNDER", "bowlingStyle": "RM" }
+    ]
+  },
+  {
+    "teamId": "team_ban",
+    "teamName": "Bangladesh",
+    "shortName": "BAN",
+    "format": "TEST",
+    "captain": "Najmul Hossain Shanto",
+    "viceCaptain": "Mehidy Hasan Miraz",
+    "wicketkeeper": "Litton Das",
+    "players": [
+      { "name": "Najmul Hossain Shanto", "role": "BATTER", "bowlingStyle": "OB", "isCaptain": true },
+      { "name": "Mehidy Hasan Miraz", "role": "BOWLING_ALL_ROUNDER", "bowlingStyle": "OB", "isViceCaptain": true },
+      { "name": "Khaled Ahmed", "role": "BOWLER", "bowlingStyle": "RFM" },
+      { "name": "Taskin Ahmed", "role": "BOWLER", "bowlingStyle": "RF" },
+      { "name": "Jaker Ali", "role": "WICKETKEEPER", "bowlingStyle": "RM", "isWicketkeeper": true },
+      { "name": "Litton Das", "role": "WICKETKEEPER", "bowlingStyle": "RM", "isWicketkeeper": true },
+      { "name": "Mominul Haque", "role": "BATTER", "bowlingStyle": "SLA" },
+      { "name": "Amite Hasan", "role": "WICKETKEEPER", "bowlingStyle": "RM", "isWicketkeeper": true },
+      { "name": "Musfik Hasan", "role": "BOWLER", "bowlingStyle": "RFM" },
+      { "name": "Tanzid Hasan", "role": "BATTER", "bowlingStyle": "RM" },
+      { "name": "Ebadot Hossain", "role": "BOWLER", "bowlingStyle": "RFM" },
+      { "name": "Shadman Islam", "role": "BATTER", "bowlingStyle": "RM" },
+      { "name": "Taijul Islam", "role": "BOWLER", "bowlingStyle": "SLA" },
+      { "name": "Hasan Mahmud", "role": "BOWLER", "bowlingStyle": "RFM" },
+      { "name": "Mushfiqur Rahim", "role": "BATTER", "bowlingStyle": "RM" },
+      { "name": "Soumya Sarkar", "role": "BATTING_ALL_ROUNDER", "bowlingStyle": "RFM" }
+    ]
+  }
+]
